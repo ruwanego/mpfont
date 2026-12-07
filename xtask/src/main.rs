@@ -15,6 +15,8 @@ usage: cargo xtask <command> [options]
 commands:
   dist                 build Linux and Windows release binaries into build/dist/
                        (on Windows this runs in WSL, which has the mingw cross compiler)
+  unit                 cargo test -p mpfont (unit + library-mode tests; on Windows in WSL,
+                       because the C core is built with gcc/mingw)
   test   [--bin P] [--out DIR]
                        `mpfont run` samples from test/run
   trap   [--bin P | --mpost P] [--out DIR] [--against accepted|expected|DIR] [-- ARGS]
@@ -44,6 +46,7 @@ fn main() -> ExitCode {
     let rest = args.get(1..).unwrap_or(&[]);
     let result = match args.first().map(String::as_str) {
         Some("dist") => dist(),
+        Some("unit") => unit(),
         Some("test") => parse_opts(rest).and_then(|o| run_samples(&o)),
         Some("trap") => parse_opts(rest).and_then(|o| trap(&o)),
         Some("manual") => {
@@ -217,6 +220,14 @@ fn dist() -> R {
         println!("build/dist/{name}  {len} bytes");
     }
     Ok(())
+}
+
+fn unit() -> R {
+    if cfg!(windows) {
+        return wsl("cargo test -q -p mpfont");
+    }
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    run_tool(Command::new(cargo).current_dir(root()).args(["test", "-q", "-p", "mpfont"]))
 }
 
 /// Windows only: runs `command` with bash in WSL, in the repo directory.
@@ -870,6 +881,7 @@ fn fetch_testdata(rev: Option<&str>) -> R {
 
 fn check_all() -> R {
     dist()?;
+    unit()?;
     let check = root().join("build/check");
     let opts_for = |os: &str, what: &str| Opts { out: Some(check.join(os).join(what)), ..Opts::default() };
     run_samples(&opts_for(os_name(), "run"))?;

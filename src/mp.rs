@@ -4,6 +4,7 @@ use std::ffi::CString;
 use std::os::raw::c_void;
 
 use crate::ffi;
+use crate::figure::{self, Figure};
 use crate::finder::{self, Finder};
 
 /// mplib `history` values.
@@ -39,14 +40,6 @@ pub struct Config {
     pub half_error_line: Option<i32>,
     pub max_print_line: Option<i32>,
     pub finder: Finder,
-}
-
-pub struct Figure {
-    pub charcode: i32,
-    /// minx, miny, maxx, maxy
-    pub bbox: [f64; 4],
-    /// width, height, depth, italic correction
-    pub metrics: [f64; 4],
 }
 
 pub struct Mp {
@@ -166,21 +159,15 @@ impl Mp {
         bytes_to_string(data, len)
     }
 
-    /// Library mode: all figures shipped out so far, in shipout order.
-    pub fn figures(&self) -> Vec<Figure> {
-        let mut out = Vec::new();
-        let mut fig = unsafe { ffi::mpf_first_figure(self.raw) };
-        while !fig.is_null() {
-            let mut bbox = [0.0; 4];
-            let mut metrics = [0.0; 4];
-            unsafe {
-                ffi::mpf_figure_bbox(fig, bbox.as_mut_ptr());
-                ffi::mpf_figure_metrics(fig, metrics.as_mut_ptr());
-                out.push(Figure { charcode: ffi::mpf_figure_charcode(fig), bbox, metrics });
-                fig = ffi::mpf_figure_next(fig);
-            }
+    /// Library mode: the figures shipped out since the last call (they are
+    /// copied and mplib's copies freed).
+    pub fn take_figures(&mut self) -> Vec<Figure> {
+        unsafe {
+            let list = ffi::mpf_take_figures(self.raw);
+            let figs = figure::copy_figures(list);
+            ffi::mpf_free_figures(list);
+            figs
         }
-        out
     }
 
     /// Ends the job (mpost calls mp_finish after mp_run); returns history.

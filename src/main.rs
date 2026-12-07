@@ -1,6 +1,7 @@
 //! mpfont: standalone MetaPost compiler for type design.
 
 mod ffi;
+mod figure;
 mod finder;
 mod mp;
 mod resources;

@@ -232,9 +232,108 @@ const char *mpf_error_out(MP mp, size_t *len) {
 
 /* ---- figures (edge objects, library mode) ------------------------------ */
 
-void *mpf_first_figure(MP mp) { return mp_rundata(mp)->edges; }
+/* Detaches the figures shipped out so far (mplib keeps appending to the
+   list across mpf_execute calls). Free them with mpf_free_figures. */
+void *mpf_take_figures(MP mp) {
+  mp_run_data *run = mp_rundata(mp);
+  void *list = run->edges;
+  run->edges = NULL;
+  return list;
+}
+
+void mpf_free_figures(void *list) {
+  mp_edge_object *e = list;
+  while (e != NULL) {
+    mp_edge_object *next = e->next;
+    mp_gr_toss_objects(e);
+    e = next;
+  }
+}
 
 void *mpf_figure_next(void *fig) { return ((mp_edge_object *)fig)->next; }
+
+/* First graphic object of a figure, in drawing order (NULL if empty). */
+void *mpf_figure_objects(void *fig) { return ((mp_edge_object *)fig)->body; }
+
+void *mpf_object_next(void *obj) { return ((mp_graphic_object *)obj)->next; }
+
+/* mp_fill_code 1, mp_stroked_code 2, mp_text_code 3, mp_start_clip_code 4,
+   mp_start_bounds_code 5, mp_stop_clip_code 6, mp_stop_bounds_code 7,
+   mp_special_code 8 */
+int mpf_object_type(void *obj) { return ((mp_graphic_object *)obj)->type; }
+
+/* Path of a fill, stroke, clip or bounds object; NULL for other types. */
+void *mpf_object_path(void *obj) {
+  mp_graphic_object *o = obj;
+  switch (o->type) {
+  case mp_fill_code: return ((mp_fill_object *)o)->path_p;
+  case mp_stroked_code: return ((mp_stroked_object *)o)->path_p;
+  case mp_start_clip_code: return ((mp_clip_object *)o)->path_p;
+  case mp_start_bounds_code: return ((mp_bounds_object *)o)->path_p;
+  default: return NULL;
+  }
+}
+
+/* Pen of a fill or stroke (NULL = no pen: a plain `fill`). */
+void *mpf_object_pen(void *obj) {
+  mp_graphic_object *o = obj;
+  if (o->type == mp_fill_code) return ((mp_fill_object *)o)->pen_p;
+  if (o->type == mp_stroked_code) return ((mp_stroked_object *)o)->pen_p;
+  return NULL;
+}
+
+/* Knot: out[0..6] = x, y, left_x, left_y, right_x, right_y; returns the
+   next knot (paths are circular lists). Types: mp_endpoint 0 marks the
+   ends of an open path. */
+void *mpf_knot(void *k, double *out, int *left_type, int *right_type) {
+  mp_gr_knot p = k;
+  out[0] = p->x_coord;
+  out[1] = p->y_coord;
+  out[2] = p->left_x;
+  out[3] = p->left_y;
+  out[4] = p->right_x;
+  out[5] = p->right_y;
+  *left_type = p->data.types.left_type;
+  *right_type = p->data.types.right_type;
+  return p->next;
+}
+
+/* withprescript / withpostscript of fill, stroke, text; special text. */
+const char *mpf_object_prescript(void *obj) {
+  mp_graphic_object *o = obj;
+  switch (o->type) {
+  case mp_fill_code: return ((mp_fill_object *)o)->pre_script;
+  case mp_stroked_code: return ((mp_stroked_object *)o)->pre_script;
+  case mp_text_code: return ((mp_text_object *)o)->pre_script;
+  case mp_special_code: return ((mp_special_object *)o)->pre_script;
+  default: return NULL;
+  }
+}
+
+const char *mpf_object_postscript(void *obj) {
+  mp_graphic_object *o = obj;
+  switch (o->type) {
+  case mp_fill_code: return ((mp_fill_object *)o)->post_script;
+  case mp_stroked_code: return ((mp_stroked_object *)o)->post_script;
+  case mp_text_code: return ((mp_text_object *)o)->post_script;
+  default: return NULL;
+  }
+}
+
+/* Text object: string (not NUL-terminated, length in *len), font name, and
+   transform out[0..6] = tx, ty, txx, txy, tyx, tyy (as svgout uses it). */
+const char *mpf_text(void *obj, size_t *len, const char **font, double *out) {
+  mp_text_object *t = obj;
+  *len = t->text_l;
+  *font = t->font_name;
+  out[0] = t->tx;
+  out[1] = t->ty;
+  out[2] = t->txx;
+  out[3] = t->txy;
+  out[4] = t->tyx;
+  out[5] = t->tyy;
+  return t->text_p;
+}
 
 int mpf_figure_charcode(void *fig) { return ((mp_edge_object *)fig)->charcode; }
 

@@ -45,10 +45,22 @@ extern "C" {
     pub fn mpf_term_out(mp: *mut MpInstance, len: *mut usize) -> *const c_char;
     pub fn mpf_error_out(mp: *mut MpInstance, len: *mut usize) -> *const c_char;
 
-    // figures
-    pub fn mpf_first_figure(mp: *mut MpInstance) -> *mut c_void;
+    // figures (library mode): a detached list, freed with mpf_free_figures
+    pub fn mpf_take_figures(mp: *mut MpInstance) -> *mut c_void;
+    pub fn mpf_free_figures(list: *mut c_void);
     pub fn mpf_figure_next(fig: *mut c_void) -> *mut c_void;
     pub fn mpf_figure_charcode(fig: *mut c_void) -> c_int;
     pub fn mpf_figure_bbox(fig: *mut c_void, out: *mut c_double);
     pub fn mpf_figure_metrics(fig: *mut c_void, out: *mut c_double);
+    pub fn mpf_figure_objects(fig: *mut c_void) -> *mut c_void;
+
+    // graphic objects and paths
+    pub fn mpf_object_next(obj: *mut c_void) -> *mut c_void;
+    pub fn mpf_object_type(obj: *mut c_void) -> c_int;
+    pub fn mpf_object_path(obj: *mut c_void) -> *mut c_void;
+    pub fn mpf_object_pen(obj: *mut c_void) -> *mut c_void;
+    pub fn mpf_object_prescript(obj: *mut c_void) -> *const c_char;
+    pub fn mpf_object_postscript(obj: *mut c_void) -> *const c_char;
+    pub fn mpf_knot(k: *mut c_void, out: *mut c_double, left_type: *mut c_int, right_type: *mut c_int) -> *mut c_void;
+    pub fn mpf_text(obj: *mut c_void, len: *mut usize, font: *mut *const c_char, out: *mut c_double) -> *const c_char;
 }
