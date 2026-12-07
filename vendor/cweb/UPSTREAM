@@ -1,0 +1,7 @@
+url: https://github.com/ascherer/cweb
+tag: 2025-07-27
+commit: 1a93320c38542aac85808309252a4e52c88a3365
+version: CWEB 4.12.2
+note: unmodified upstream files. build.rs raises the table sizes in a
+  build-time copy (OUT_DIR) and names the result mpf-ctangle, because the
+  CWEB license requires modified versions to carry a different name.

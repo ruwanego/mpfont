@@ -13,3 +13,6 @@
 # test outputs
 *.ufo/
 *.designspace.out
+
+# cargo
+/target/

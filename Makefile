@@ -61,7 +61,7 @@ $(LIB): $(CORE_OBJS) $(UTIL_OBJS) $(STUB_OBJS)
 	rm -f $@
 	$(AR) rcs $@ $^
 
-$(CORE_OBJS): $(OBJ)/%.o: $(GEN)/%.stamp shim/w2c/config.h shim/png.h | $(OBJ)
+$(CORE_OBJS): $(OBJ)/%.o: $(GEN)/%.stamp shim/w2c/config.h shim/png.h shim/zlib.h | $(OBJ)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(GEN)/$*.c -o $@
 
 $(UTIL_OBJS): $(OBJ)/%.o: $(VENDOR)/%.c | $(OBJ)
@@ -78,7 +78,7 @@ PROBE := $(OBJ)/linkprobe$(EXE)
 .PHONY: probe
 probe: $(PROBE)
 $(PROBE): src/linkprobe.c $(LIB)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LIB) -lz -lm -o $@
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LIB) -lm -o $@
 ifeq ($(TARGET),win)
 probe: LDFLAGS += -static
 $(PROBE): CFLAGS += -static

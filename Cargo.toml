@@ -1,0 +1,21 @@
+[package]
+name = "mpfont"
+version = "0.1.0"
+edition = "2021"
+description = "Standalone MetaPost compiler for type design: MetaPost glyphs to UFO 3"
+license = "MIT"
+repository = "https://github.com/ruwanego/mpfont"
+publish = false
+build = "build.rs"
+# Keep the crate small: the C/CWEB sources it needs are listed in build.rs.
+include = ["/src", "/shim", "/vendor", "/mp", "/build.rs", "/LICENSE", "/THIRD_PARTY.md"]
+
+[dependencies]
+
+[build-dependencies]
+cc = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

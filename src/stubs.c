@@ -28,6 +28,7 @@ int COMPILED__GNU_MP_VERSION_MINOR = 0;
 int COMPILED__GNU_MP_VERSION_PATCHLEVEL = 0;
 const char png_libpng_ver[] = "none";
 
+const char *zlibVersion(void) { return "none"; }
 const char *cairo_version_string(void) { return "none"; }
 const char *pixman_version_string(void) { return "none"; }
 const char *mpfr_get_version(void) { return "none"; }
