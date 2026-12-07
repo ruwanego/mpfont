@@ -18,3 +18,4 @@
 /target/
 !/test/ref/**/*.log
 !/test/trap/accepted/*.log
+!/test/ref/**/*.mpx
