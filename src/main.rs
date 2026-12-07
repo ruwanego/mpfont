@@ -1,40 +1,194 @@
 //! mpfont: standalone MetaPost compiler for type design.
-//!
-//! Step 5a: FFI probe only. Runs one primitive MetaPost job through the
-//! embedded mplib and prints the shipped figures (same job as
-//! src/linkprobe.c, so both outputs can be compared).
 
 mod ffi;
+mod finder;
 mod mp;
+mod resources;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-/// Primitives only: no plain.mp is loaded yet.
-const PROBE_JOB: &str = "delimiters (); charcode:=65; picture p; p:=nullpicture; \
-     addto p contour (0,0)..(100,0)..(100,100)..cycle; shipout p; end.";
+use clap::{Args, Parser, Subcommand};
+
+use finder::Finder;
+use mp::{Config, Io, Mp};
+
+#[derive(Parser)]
+#[command(name = "mpfont", version, about = "Standalone MetaPost compiler for type design")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Run MetaPost like `mpost`: terminal, log file, EPS/SVG output.
+    Run(RunArgs),
+}
+
+#[derive(Args)]
+struct RunArgs {
+    /// Start without a preload file (mpost -ini).
+    #[arg(long)]
+    ini: bool,
+    /// Preload file used when not --ini.
+    #[arg(long, value_name = "NAME", default_value = "mpost")]
+    mem: String,
+    /// Number system.
+    #[arg(long, value_name = "NAME", default_value = "scaled",
+          value_parser = ["scaled", "double", "decimal"])]
+    numbersystem: String,
+    /// batchmode, nonstopmode, scrollmode or errorstopmode.
+    #[arg(long, value_name = "MODE")]
+    interaction: Option<String>,
+    /// Job name (default: first input file).
+    #[arg(long, value_name = "NAME")]
+    jobname: Option<String>,
+    /// Stop at the first error.
+    #[arg(long)]
+    halt_on_error: bool,
+    /// Errors as file:line:error.
+    #[arg(long)]
+    file_line_error: bool,
+    /// Set an internal: NAME=NUMBER or NAME="STRING" (repeatable, like mpost -s).
+    #[arg(short = 's', value_name = "NAME=VALUE")]
+    set: Vec<String>,
+    /// Extra directory to search for input files (repeatable).
+    #[arg(short = 'I', value_name = "DIR")]
+    include: Vec<PathBuf>,
+    /// File to run and/or MetaPost text (joined with spaces, like mpost).
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true, value_name = "FILE|TEXT")]
+    input: Vec<String>,
+}
 
 fn main() -> ExitCode {
-    let math = std::env::args().nth(1).unwrap_or_else(|| "scaled".to_string());
-    let mut mp = match mp::Mp::new(&math, true) {
-        Ok(mp) => mp,
+    let cli = Cli::parse();
+    let result = match cli.command {
+        Command::Run(args) => run(args),
+    };
+    match result {
+        Ok(code) => code,
         Err(e) => {
             eprintln!("mpfont: {e}");
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
-    };
-    let history = mp.execute(PROBE_JOB);
-    let figures = mp.figures();
-    for f in &figures {
-        println!(
-            "figure charcode={} bbox=({},{})-({},{})",
-            f.charcode, f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3]
-        );
     }
-    println!("math={math} history={history} figures={}", figures.len());
-    print!("--- term_out ---\n{}", mp.term_out());
-    if history <= mp::WARNING_ISSUED && figures.len() == 1 {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+}
+
+fn run(args: RunArgs) -> Result<ExitCode, String> {
+    let sets: Vec<_> = args.set.iter().map(|s| mp::parse_set(s)).collect::<Result<_, _>>()?;
+    let embedded = resources::materialize()
+        .map_err(|e| format!("cannot write embedded MetaPost files: {e}"))?;
+    let mut command_line = (!args.input.is_empty()).then(|| args.input.join(" "));
+    let mut mem_name = args.mem;
+    if let Some((mem, rest)) = command_line.as_deref().and_then(split_mem_prefix) {
+        mem_name = mem;
+        command_line = rest;
+    }
+    let job_name = args
+        .jobname
+        .unwrap_or_else(|| discover_job_name(command_line.as_deref(), args.ini, &mem_name));
+    let cfg = Config {
+        io: Io::Files,
+        math: args.numbersystem,
+        ini: args.ini,
+        mem_name: (!args.ini).then_some(mem_name),
+        interaction: args.interaction,
+        command_line,
+        job_name: Some(job_name),
+        halt_on_error: args.halt_on_error,
+        file_line_error_style: args.file_line_error,
+        finder: Finder { include: args.include, embedded: Some(embedded) },
+    };
+    let mut mp = Mp::new(cfg)?;
+    // Same sequence and exit status as mpost's main().
+    let history = mp.status();
+    if history != mp::SPOTLESS && history != mp::WARNING_ISSUED {
+        return Ok(exit(history));
+    }
+    for (name, value, is_string) in &sets {
+        mp.set_internal(name, value, *is_string)?;
+    }
+    let history = mp.run();
+    mp.finish();
+    if history != mp::SPOTLESS && history != mp::WARNING_ISSUED {
+        return Ok(exit(history));
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// mpost "Discover the mem name": `&NAME rest` selects preload NAME.
+/// Returns (mem name, remaining command line).
+fn split_mem_prefix(cmd: &str) -> Option<(String, Option<String>)> {
+    let body = cmd.strip_prefix('&')?;
+    let (mem, rest) = match body.split_once(' ') {
+        Some((m, r)) => (m, r.trim_start()),
+        None => (body, ""),
+    };
+    if mem.is_empty() {
+        return None;
+    }
+    Some((mem.to_string(), (!rest.is_empty()).then(|| rest.to_string())))
+}
+
+/// mpost "Discover the job name" (mpost.w), quirks included: first word of
+/// the command line, or the file after `input ` if it starts with `\`; else
+/// the mem name in ini mode; else "mpout". The extension is cut at the last
+/// `.` of the whole string, then any directory part is dropped.
+fn discover_job_name(cmd: Option<&str>, ini: bool, mem_name: &str) -> String {
+    let mut job: Option<String> = None;
+    if let Some(cmd) = cmd {
+        if !cmd.starts_with('\\') {
+            let first = cmd.split(' ').next().unwrap_or("");
+            if !first.is_empty() {
+                job = Some(first.to_string());
+            }
+        } else if let Some(pos) = cmd.find("input ") {
+            let rest = &cmd[pos + 6..];
+            let end = rest.find([' ', ';']).unwrap_or(rest.len());
+            if end > 0 {
+                job = Some(rest[..end].to_string());
+            }
+        }
+    }
+    if job.is_none() && ini && !mem_name.is_empty() {
+        job = Some(mem_name.to_string());
+    }
+    let Some(mut job) = job else {
+        return "mpout".to_string();
+    };
+    if let Some(dot) = job.rfind('.') {
+        job.truncate(dot);
+    }
+    let is_sep = |c: char| c == '/' || (cfg!(windows) && c == '\\');
+    match job.rfind(is_sep) {
+        Some(pos) if job.len() - pos > 1 => job[pos + 1..].to_string(),
+        _ => job,
+    }
+}
+
+fn exit(history: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(history).unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn job_name_like_mpost() {
+        assert_eq!(discover_job_name(Some("square"), false, "mpost"), "square");
+        assert_eq!(discover_job_name(Some("square.mp end"), false, "mpost"), "square");
+        assert_eq!(discover_job_name(Some("glyphs/a.mp"), false, "mpost"), "a");
+        assert_eq!(discover_job_name(Some("\\relax input trap; end"), true, "x"), "trap");
+        assert_eq!(discover_job_name(None, true, "trap"), "trap");
+        assert_eq!(discover_job_name(None, false, "mpost"), "mpout");
+    }
+
+    #[test]
+    fn mem_prefix() {
+        assert_eq!(split_mem_prefix("&mfplain logo10"), Some(("mfplain".into(), Some("logo10".into()))));
+        assert_eq!(split_mem_prefix("&plain"), Some(("plain".into(), None)));
+        assert_eq!(split_mem_prefix("square"), None);
     }
 }
