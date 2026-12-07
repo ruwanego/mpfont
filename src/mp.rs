@@ -168,7 +168,7 @@ impl Mp {
         unsafe {
             let list = ffi::mpf_take_figures(self.raw);
             let figs = figure::copy_figures(list);
-            ffi::mpf_free_figures(list);
+            ffi::mpf_free_figures(self.raw, list);
             figs
         }
     }

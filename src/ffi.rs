@@ -47,7 +47,9 @@ extern "C" {
 
     // figures (library mode): a detached list, freed with mpf_free_figures
     pub fn mpf_take_figures(mp: *mut MpInstance) -> *mut c_void;
-    pub fn mpf_free_figures(list: *mut c_void);
+    pub fn mpf_free_figures(mp: *mut MpInstance, list: *mut c_void);
+    /// Tracked mplib blocks alive on this thread (src/alloc.c; tests).
+    pub fn mpf_thread_live() -> std::os::raw::c_long;
     pub fn mpf_figure_next(fig: *mut c_void) -> *mut c_void;
     pub fn mpf_figure_charcode(fig: *mut c_void) -> c_int;
     pub fn mpf_figure_bbox(fig: *mut c_void, out: *mut c_double);

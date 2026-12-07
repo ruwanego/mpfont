@@ -20,6 +20,10 @@ const WEBS: [&str; 8] = [
 /// Plain C files shipped in vendor/mplib.
 const UTIL: [&str; 3] = ["avl.c", "decNumber.c", "decContext.c"];
 
+/// Compiled with the real malloc/free (src/untracked/): mpmathdecimal keeps a
+/// process-wide factorial cache that must outlive an instance.
+const UNTRACKED: [&str; 3] = ["mpmathdecimal", "decNumber", "decContext"];
+
 /// CWEB capacities (texk/web2c/cwebdir/{comm,ctang}-w2c.ch in TeX Live).
 /// max_texts, max_sections and max_names must stay below 10240.
 const CWEB_DEFS: [(&str, &str); 8] = [
@@ -37,7 +41,7 @@ fn main() {
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
 
-    for dir in ["vendor/cweb", "vendor/mplib", "shim", "src/glue.c", "src/stubs.c"] {
+    for dir in ["vendor/cweb", "vendor/mplib", "shim", "src/glue.c", "src/stubs.c", "src/alloc.c", "src/untracked"] {
         println!("cargo:rerun-if-changed={}", root.join(dir).display());
     }
 
@@ -117,13 +121,27 @@ fn compile_core(root: &Path, gen: &Path) {
         .flag_if_supported("-std=gnu11")
         // Upstream code: its warnings are not actionable here.
         .warnings(false)
-        .flag_if_supported("-w");
+        .flag_if_supported("-w")
+        // Allocation tracking: mplib leaves macro/variable nodes allocated
+        // after mp_finish; see shim/mpf_alloc.h and src/alloc.c.
+        .flag("-include")
+        .flag(root.join("shim/mpf_alloc.h").to_str().expect("UTF-8 path"));
     for web in WEBS {
+        if UNTRACKED.contains(&web) {
+            continue;
+        }
         build.file(gen.join(format!("{web}.c")));
     }
     for util in UTIL {
+        if UNTRACKED.contains(&util.trim_end_matches(".c")) {
+            continue;
+        }
         build.file(root.join("vendor/mplib").join(util));
     }
+    for name in UNTRACKED {
+        build.file(root.join(format!("src/untracked/untracked_{name}.c")));
+    }
+    build.file(root.join("src/alloc.c"));
     build.file(root.join("src/stubs.c"));
     build.file(root.join("src/glue.c"));
     build.compile("mplibcore");

@@ -22,10 +22,22 @@
 typedef long (*mpf_find_cb)(void *ud, const char *name, const char *mode,
                             int ftype, char *buf, size_t cap);
 
+typedef struct mpf_arena mpf_arena; /* src/alloc.c */
+mpf_arena *mpf_arena_new(void);
+mpf_arena *mpf_arena_enter(mpf_arena *a);
+void mpf_arena_leave(mpf_arena *prev);
+void mpf_arena_release(mpf_arena *a);
+
 typedef struct {
   mpf_find_cb find;
   void *ud;
+  mpf_arena *arena; /* this instance's allocations */
 } mpf_userdata;
+
+/* Every call into mplib runs with the instance's arena current, so what it
+   allocates is tracked and can be freed in mpf_finish. */
+#define ENTER(mp) mpf_arena *prev_arena_ = mpf_arena_enter(((mpf_userdata *)mp_userdata(mp))->arena)
+#define LEAVE() mpf_arena_leave(prev_arena_)
 
 #define MPF_PATH_CAP 4096
 
@@ -181,9 +193,19 @@ void mpf_opts_free(void *handle) {
 MP mpf_new(void *handle) {
   mpf_opts *o = handle;
   mpf_userdata *u = o->u;
+  u->arena = mpf_arena_new();
+  if (u->arena == NULL) {
+    mpf_opts_free(o);
+    return NULL;
+  }
+  mpf_arena *prev = mpf_arena_enter(u->arena);
   MP mp = mp_initialize(o->opt);
+  mpf_arena_leave(prev);
   o->u = NULL; /* now owned by the instance (freed in mpf_finish) */
-  if (mp == NULL) free(u);
+  if (mp == NULL) {
+    mpf_arena_release(u->arena);
+    free(u);
+  }
   free(o->opt->command_line);
   free(o->opt->job_name);
   free(o->opt->mem_name);
@@ -197,22 +219,36 @@ MP mpf_new(void *handle) {
 int mpf_status(MP mp) { return mp_status(mp); }
 
 /* File mode: run the command line given in the options (like mpost). */
-int mpf_run(MP mp) { return mp_run(mp); }
+int mpf_run(MP mp) {
+  ENTER(mp);
+  int r = mp_run(mp);
+  LEAVE();
+  return r;
+}
 
 /* Library mode: run MetaPost source text. */
 int mpf_execute(MP mp, const char *s, size_t len) {
-  return mp_execute(mp, (char *)s, len);
+  ENTER(mp);
+  int r = mp_execute(mp, (char *)s, len);
+  LEAVE();
+  return r;
 }
 
 /* `-s name=value`: isstring selects string vs numeric internal. */
 void mpf_set_internal(MP mp, const char *name, const char *value, int isstring) {
+  ENTER(mp);
   mp_set_internal(mp, (char *)name, (char *)value, isstring);
+  LEAVE();
 }
 
 /* Frees the instance and its userdata. Returns the final history. */
 int mpf_finish(MP mp) {
   mpf_userdata *u = (mpf_userdata *)mp_userdata(mp);
+  mpf_arena *arena = u->arena;
+  mpf_arena *prev = mpf_arena_enter(arena);
   int history = mp_finish(mp);
+  mpf_arena_leave(prev);
+  mpf_arena_release(arena); /* what mp_finish left allocated */
   free(u);
   return history;
 }
@@ -241,13 +277,15 @@ void *mpf_take_figures(MP mp) {
   return list;
 }
 
-void mpf_free_figures(void *list) {
+void mpf_free_figures(MP mp, void *list) {
+  ENTER(mp); /* the figures belong to mp's arena */
   mp_edge_object *e = list;
   while (e != NULL) {
     mp_edge_object *next = e->next;
     mp_gr_toss_objects(e);
     e = next;
   }
+  LEAVE();
 }
 
 void *mpf_figure_next(void *fig) { return ((mp_edge_object *)fig)->next; }

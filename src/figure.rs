@@ -141,11 +141,15 @@ mod tests {
     use crate::finder::Finder;
     use crate::mp::{Config, Io, Mp};
 
-    fn library_mp() -> Mp {
+    pub(super) fn library_mp() -> Mp {
+        library_mp_math("scaled")
+    }
+
+    pub(super) fn library_mp_math(math: &str) -> Mp {
         let embedded = crate::resources::materialize().expect("embedded files");
         Mp::new(Config {
             io: Io::Library,
-            math: "scaled".into(),
+            math: math.into(),
             ini: false,
             // mpost.mp ends with `dump`, which stops a library-mode job.
             mem_name: Some("plain".into()),
@@ -206,3 +210,44 @@ mod tests {
         assert_eq!(mp.take_figures()[0].charcode, 66);
     }
 }
+
+#[cfg(test)]
+mod leak_tests {
+    use super::tests::{library_mp, library_mp_math};
+
+    /// mplib leaves macro and variable nodes allocated, and the preloaded
+    /// mem file open, after mp_finish; src/alloc.c frees and closes them.
+    /// Every tracked block and file must be gone afterwards.
+    #[test]
+    fn finished_instances_free_everything() {
+        let live = || unsafe { crate::ffi::mpf_thread_live() };
+        let before = live();
+        for _ in 0..5 {
+            let mut mp = library_mp();
+            mp.execute("def f(expr a) = a*2 enddef; numeric q[]; q1 := f(3);");
+            mp.execute("beginfig(1); fill fullcircle scaled 100; label(\"x\", (0,0)); endfig;");
+            assert_eq!(mp.take_figures().len(), 1);
+            assert!(live() > before, "nothing tracked: allocation hooks not active");
+            mp.finish();
+        }
+        assert_eq!(live(), before);
+        // and an instance dropped without finish()
+        drop(library_mp());
+        assert_eq!(live(), before);
+    }
+
+    /// The decimal number system is untracked: its factorial cache is
+    /// process-wide and must survive the instance that filled it.
+    #[test]
+    fn decimal_cache_outlives_instances() {
+        for _ in 0..3 {
+            let mut mp = library_mp_math("decimal");
+            let h = mp.execute("message decimal sind 30 & \" \" & decimal cosd 60; beginfig(1); fill fullcircle scaled 10; endfig;");
+            assert!(h <= 1, "history {h}: {}", mp.term_out());
+            assert!(mp.term_out().contains("0.5"), "{}", mp.term_out());
+            assert_eq!(mp.take_figures().len(), 1);
+            mp.finish();
+        }
+    }
+}
+
