@@ -16,3 +16,5 @@
 
 # cargo
 /target/
+!/test/ref/**/*.log
+!/test/trap/accepted/*.log
