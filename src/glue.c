@@ -103,6 +103,12 @@ int mpf_opts_set_int(void *handle, const char *key, int value) {
     opt->file_line_error_style = value;
   } else if (strcmp(key, "random_seed") == 0) {
     opt->random_seed = value;
+  } else if (strcmp(key, "error_line") == 0) {
+    opt->error_line = value; /* mpost: texmf.cnf error_line */
+  } else if (strcmp(key, "half_error_line") == 0) {
+    opt->half_error_line = value;
+  } else if (strcmp(key, "max_print_line") == 0) {
+    opt->max_print_line = value;
   } else {
     return -1;
   }

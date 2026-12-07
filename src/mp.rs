@@ -34,6 +34,10 @@ pub struct Config {
     pub job_name: Option<String>,
     pub halt_on_error: bool,
     pub file_line_error_style: bool,
+    /// Log line widths (mpost reads these from texmf.cnf); None = mplib default.
+    pub error_line: Option<i32>,
+    pub half_error_line: Option<i32>,
+    pub max_print_line: Option<i32>,
     pub finder: Finder,
 }
 
@@ -83,6 +87,15 @@ impl Mp {
                 set_int("ini_version", cfg.ini as i32)?;
                 set_int("halt_on_error", cfg.halt_on_error as i32)?;
                 set_int("file_line_error_style", cfg.file_line_error_style as i32)?;
+                for (key, value) in [
+                    ("error_line", cfg.error_line),
+                    ("half_error_line", cfg.half_error_line),
+                    ("max_print_line", cfg.max_print_line),
+                ] {
+                    if let Some(v) = value {
+                        set_int(key, v)?;
+                    }
+                }
                 set_str("math", &cfg.math).map_err(|_| {
                     format!(
                         "numbersystem \"{}\" is not available (available: scaled, double, decimal)",

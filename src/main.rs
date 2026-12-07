@@ -50,6 +50,15 @@ struct RunArgs {
     /// Errors as file:line:error.
     #[arg(long)]
     file_line_error: bool,
+    /// Width of error context lines (texmf.cnf error_line; mplib minimum 79).
+    #[arg(long, value_name = "N")]
+    error_line: Option<i32>,
+    /// First half of error context lines (texmf.cnf half_error_line; minimum 50).
+    #[arg(long, value_name = "N")]
+    half_error_line: Option<i32>,
+    /// Maximum length of terminal and log lines (texmf.cnf max_print_line; minimum 79).
+    #[arg(long, value_name = "N")]
+    max_print_line: Option<i32>,
     /// Set an internal: NAME=NUMBER or NAME="STRING" (repeatable, like mpost -s).
     #[arg(short = 's', value_name = "NAME=VALUE")]
     set: Vec<String>,
@@ -98,6 +107,9 @@ fn run(args: RunArgs) -> Result<ExitCode, String> {
         job_name: Some(job_name),
         halt_on_error: args.halt_on_error,
         file_line_error_style: args.file_line_error,
+        error_line: args.error_line,
+        half_error_line: args.half_error_line,
+        max_print_line: args.max_print_line,
         finder: Finder { include: args.include, embedded: Some(embedded) },
     };
     let mut mp = Mp::new(cfg)?;
