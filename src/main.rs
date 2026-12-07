@@ -4,6 +4,7 @@ mod ffi;
 mod figure;
 mod finder;
 mod fontbuild;
+mod masters;
 mod mp;
 mod preview;
 mod resources;
@@ -73,9 +74,15 @@ struct PreviewArgs {
 
 #[derive(Args)]
 struct BuildArgs {
-    /// Output UFO directory (replaced if it is an existing UFO).
-    #[arg(short = 'o', long, value_name = "DIR.ufo")]
+    /// Output UFO directory (replaced if it is an existing UFO). With
+    /// --designspace: the directory for the master UFOs and the designspace.
+    #[arg(short = 'o', long, value_name = "DIR.ufo|DIR")]
     output: PathBuf,
+    /// Build one UFO per source of this designspace (masters), check they
+    /// are compatible, and write the designspace into -o. Use {source} in -s
+    /// values for the source name, e.g. -s 'jobname="config/{source}.mp"'.
+    #[arg(long, value_name = "FILE")]
+    designspace: Option<PathBuf>,
     /// Family name (fontinfo.plist).
     #[arg(long, default_value = "Untitled")]
     family: String,
@@ -214,13 +221,24 @@ fn run(args: RunArgs) -> Result<ExitCode, String> {
 
 fn build(args: BuildArgs) -> Result<ExitCode, String> {
     let sets = args.set.iter().map(|s| mp::parse_set(s)).collect::<Result<_, _>>()?;
+    let run = fontbuild::RunOptions { mem: args.mem, numbersystem: args.numbersystem, include: args.include, sets, shift: args.shift };
+    if let Some(designspace) = args.designspace {
+        return masters::build(masters::MastersOptions {
+            designspace,
+            output: args.output,
+            inputs: args.inputs,
+            family: args.family,
+            upm: args.upm,
+            run,
+        });
+    }
     fontbuild::build(fontbuild::BuildOptions {
         inputs: args.inputs,
         output: args.output,
         family: args.family,
         style: args.style,
         upm: args.upm,
-        run: fontbuild::RunOptions { mem: args.mem, numbersystem: args.numbersystem, include: args.include, sets, shift: args.shift },
+        run,
     })
 }
 

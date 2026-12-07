@@ -15,8 +15,10 @@ masters/designspace, features pass-through.
 ```sh
 mpfont run glyph.mp                        # like mpost: EPS/SVG, log, TFM
 mpfont build glyphs/ -o MyFont.ufo --family "My Font"
+mpfont build glyphs/ --designspace MyFont.designspace -o masters/     -s 'jobname="config/{source}.mp"'     # one UFO per master + designspace
 mpfont preview glyphs/ --watch             # live page on http://127.0.0.1:8090/
 fontmake -u MyFont.ufo -o otf              # then compile with fontmake
+fontmake -m masters/MyFont.designspace -o variable
 ```
 
 ### How `mpfont build` maps MetaPost to UFO
@@ -26,7 +28,7 @@ instance with `plain` preloaded. Each `beginfig … endfig` becomes one glyph.
 
 | UFO | From |
 |---|---|
-| glyph name | `special "glyph:NAME"`; else the file name, if the file has one figure; else `uniXXXX` from the charcode |
+| glyph name | `special "glyph:NAME"`; else the file name, if the file has one figure; else `uniXXXX` from the charcode. Non-ASCII names are written in ASCII form, because fontmake cannot build fonts from them: each run of non-ASCII characters becomes `uniXXXX…` (`ക്ക` → `uni0D150D4D0D15`, `ക.alt` → `uni0D15.alt`) |
 | Unicode | `special "unicode:0D15[,…]"` (hex); else from the name: one-character names (`a`, `ക`), `uniXXXX`, `uXXXXX`. Names with a `.suffix` (alternates) get none |
 | contours | every `fill` path, cubic Béziers as they are. A segment whose control points lie on its chord (`--`, scaled squares) becomes a line |
 | anchors | `label("name", z)`: the label text is the anchor name, placed where MetaPost's SVG output puts the text, as in Nupuram's `def anchor = label enddef` |
@@ -77,6 +79,42 @@ Example, [Nupuram](https://gitlab.com/smc/fonts/Nupuram) Regular master
 mpfont preview --watch -I . -s 'jobname="config/Regular.mp"' --shift 0,-200   --guide 533.33 --guide 600 --guide 800 --guide -200 glyphs
 ```
 
+### Masters and `.designspace`
+
+`--designspace FILE` builds one UFO per `<source>` of an existing
+designspace (as fontmake reads it). For each source, `{source}` in `-s`
+values is replaced by the source's `name`, so sources that pick their
+parameters by `jobname` (Nupuram's `maybeinput jobname`) work unchanged:
+
+```sh
+cd Nupuram/sources
+mpfont build --designspace ../Nupuram.designspace -o ../build/masters     -I . -s 'jobname="config/{source}.mp"' --shift 0,-200 glyphs
+fontmake -m ../build/masters/Nupuram.designspace -o variable
+```
+
+`-o` is a directory. It gets each source's UFO, under the file name from
+the source's `filename`, and a copy of the designspace that points to
+them. The input designspace is never replaced. Family and style names come
+from the source (`familyname`, `stylename`), else `--family` and the
+source name.
+
+Then the masters are made to fit together for interpolation:
+
+- **Straight segments.** A segment is written as a line only if it is
+  straight in every master. Elsewhere it stays a curve, with its own
+  MetaPost control points (the same shape), so every master has the same
+  points.
+- **Compatibility check.** Every master is compared with the default
+  master (the source at the axis defaults). It must have the same glyphs,
+  and per glyph the same contours, points per contour, point types and
+  anchor names. Each difference is reported by glyph and master, e.g.
+  `v: contour 1: 24 points in Regular, 22 in Black`, and the exit status
+  becomes 1. All files are still written.
+
+File names in `input` are searched like kpathsea does: the current
+directory, then each `-I` directory. Absolute names and names that start
+with `./` or `../` are not searched.
+
 ## Planned features (v1)
 
 - One static `mpfont.exe` for Windows (cross-compiled with mingw-w64), plus a
@@ -85,8 +123,8 @@ mpfont preview --watch -I . -s 'jobname="config/Regular.mp"' --shift 0,-200   --
 - Bundled `plain.mp` and MetaType1 `plain_ex.mp` (`pen_stroke`, `fix_nib`).
 - UFO 3 output: contours from `fill`, anchors, advance widths, Unicode values
   derived from glyph names.
-- Multiple masters plus a `.designspace` file, with a compatibility check
-  (same contours, points and anchors in every master).
+- Multiple masters from a `.designspace` file, with a compatibility check
+  (done).
 - Pass-through for `features.fea`, `kerning.plist` and `groups.plist`.
 - Preview page with `--watch` (done).
 
@@ -117,6 +155,7 @@ cargo xtask trap        # T1: MetaPost trap test (test/trap/README.md)
 cargo xtask manual      # T2: manual + tutorial figures (test/manual/README.md)
 cargo xtask mf          # T3: METAFONT logo10 + cmr10 via mfplain (test/mf/README.md)
 cargo xtask ufo         # `mpfont build` of test/build/glyphs vs a baseline
+cargo xtask masters     # `mpfont build --designspace` of test/masters
 cargo xtask unit        # unit + library-mode tests (in WSL on Windows)
 cargo xtask check-all   # all of the above; on Windows also the Linux build
                         # in WSL and a Linux-vs-Windows output compare

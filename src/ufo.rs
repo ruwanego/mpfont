@@ -38,13 +38,25 @@ pub fn is_curved(p: &Knot, q: &Knot) -> bool {
 /// One closed MetaPost path → UFO contour points: per segment either one
 /// `line` point, or two off-curve points and a `curve` point.
 pub fn contour(path: &Path) -> norad::Contour {
+    contour_with(path, |_| false)
+}
+
+/// Segment k runs from knot k to knot k+1.
+pub fn segment_is_curved(path: &Path, k: usize) -> bool {
+    let n = path.knots.len();
+    is_curved(&path.knots[k], &path.knots[(k + 1) % n])
+}
+
+/// Like `contour`, but segments where `force_curve(k)` stay curves even if
+/// straight (masters must agree on every segment's type).
+pub fn contour_with(path: &Path, force_curve: impl Fn(usize) -> bool) -> norad::Contour {
     use norad::{ContourPoint, PointType};
     let n = path.knots.len();
     let mut points = Vec::with_capacity(3 * n);
     for i in 0..n {
         let p = &path.knots[i];
         let q = &path.knots[(i + 1) % n];
-        if is_curved(p, q) {
+        if force_curve(i) || is_curved(p, q) {
             points.push(ContourPoint::new(p.right.0, p.right.1, PointType::OffCurve, false, None, None));
             points.push(ContourPoint::new(q.left.0, q.left.1, PointType::OffCurve, false, None, None));
             points.push(ContourPoint::new(q.x, q.y, PointType::Curve, false, None, None));
@@ -59,6 +71,8 @@ pub fn contour(path: &Path) -> norad::Contour {
 pub struct GlyphData {
     pub width: f64,
     pub contours: Vec<norad::Contour>,
+    /// The closed fill paths the contours come from, one per contour.
+    pub fills: Vec<Path>,
     pub anchors: Vec<norad::Anchor>,
     /// `draw` paths: not exported, shown by `mpfont preview`.
     pub strokes: Vec<Path>,
@@ -81,7 +95,7 @@ impl GlyphData {
             a.x += dx;
             a.y += dy;
         }
-        for s in &mut self.strokes {
+        for s in self.strokes.iter_mut().chain(&mut self.fills) {
             for k in &mut s.knots {
                 k.x += dx;
                 k.y += dy;
@@ -94,6 +108,7 @@ impl GlyphData {
 
 pub fn glyph_data(fig: &Figure) -> GlyphData {
     let mut contours = Vec::new();
+    let mut fills = Vec::new();
     let mut anchors = Vec::new();
     let mut warnings = Vec::new();
     let mut strokes = Vec::new();
@@ -109,6 +124,7 @@ pub fn glyph_data(fig: &Figure) -> GlyphData {
                     continue;
                 }
                 contours.push(contour(path));
+                fills.push(path.clone());
             }
             Object::Stroke { path, .. } => strokes.push(path.clone()),
             Object::Text { text, transform, .. } => match norad::Name::new(text) {
@@ -127,7 +143,7 @@ pub fn glyph_data(fig: &Figure) -> GlyphData {
     } else {
         (fig.bbox[2] - fig.bbox[0], -fig.bbox[0])
     };
-    let mut data = GlyphData { width, contours, anchors, strokes, warnings };
+    let mut data = GlyphData { width, contours, fills, anchors, strokes, warnings };
     data.translate(dx, 0.0);
     data
 }
@@ -153,12 +169,80 @@ pub fn codepoints_for_name(name: &str) -> Vec<char> {
     vec![]
 }
 
+/// ASCII names for glyph names that are not ASCII (Nupuram names glyph
+/// files by their text: `ക്ക.mp`). ufo2ft writes UFO glyph names into the
+/// `post` table, which cannot hold them, before it applies production
+/// names, so the UFO itself gets these names. Each run of
+/// non-ASCII characters becomes `uniXXXX...` (AGL ligature form), or
+/// `uXXXXX` parts joined by `_` if it has characters outside the BMP; ASCII
+/// stays: `ക്ക` → `uni0D150D4D0D15`, `ക.alt` → `uni0D15.alt`. A name that
+/// would clash gets `.1`, `.2`, ...
+pub fn ascii_names<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Vec<(String, String)> {
+    let mut taken: std::collections::HashSet<String> = names.clone().map(str::to_string).collect();
+    let mut out = Vec::new();
+    for name in names.filter(|n| !n.is_ascii()) {
+        let mut prod = String::new();
+        let mut run: Vec<char> = Vec::new();
+        let flush = |run: &mut Vec<char>, prod: &mut String| {
+            if run.is_empty() {
+                return;
+            }
+            if run.iter().all(|&c| (c as u32) <= 0xFFFF) {
+                prod.push_str("uni");
+                for &c in run.iter() {
+                    prod.push_str(&format!("{:04X}", c as u32));
+                }
+            } else {
+                let parts: Vec<String> = run
+                    .iter()
+                    .map(|&c| if (c as u32) <= 0xFFFF { format!("uni{:04X}", c as u32) } else { format!("u{:X}", c as u32) })
+                    .collect();
+                prod.push_str(&parts.join("_"));
+            }
+            run.clear();
+        };
+        for c in name.chars() {
+            if c.is_ascii() {
+                flush(&mut run, &mut prod);
+                prod.push(c);
+            } else {
+                run.push(c);
+            }
+        }
+        flush(&mut run, &mut prod);
+        let mut unique = prod.clone();
+        let mut n = 0;
+        while taken.contains(&unique) {
+            n += 1;
+            unique = format!("{prod}.{n}");
+        }
+        taken.insert(unique.clone());
+        out.push((name.to_string(), unique));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn k(x: f64, y: f64, l: (f64, f64), r: (f64, f64)) -> Knot {
         Knot { x, y, left: l, right: r }
+    }
+
+    #[test]
+    fn ascii_names_for_non_ascii() {
+        let names = ["a", "ക്ക", "ക.alt", "ß", "😀x", "uni00DF"];
+        let got = ascii_names(names.iter().copied());
+        assert_eq!(
+            got,
+            [
+                ("ക്ക".to_string(), "uni0D150D4D0D15".to_string()),
+                ("ക.alt".into(), "uni0D15.alt".into()),
+                ("ß".into(), "uni00DF.1".into()), // uni00DF is taken
+                ("😀x".into(), "u1F600x".into()),
+            ]
+        );
     }
 
     #[test]

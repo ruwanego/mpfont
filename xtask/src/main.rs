@@ -32,6 +32,9 @@ commands:
   ufo    [--bin P] [--out DIR] [--update]
                        `mpfont build` of test/build/glyphs; UFO file hashes
                        vs test/build/accepted.txt
+  masters [--bin P] [--out DIR] [--update]
+                       `mpfont build --designspace` of test/masters (2 masters);
+                       file hashes vs test/masters/accepted.txt
   fetch-testdata [REV] export reference test data from TeX Live SVN into test/ref/
   check-all            dist, then test + trap with every binary this OS can run;
                        on Windows also the Linux binary (in WSL) and a byte-compare
@@ -66,6 +69,11 @@ fn main() -> ExitCode {
             let update = rest.iter().any(|a| a == "--update");
             let rest: Vec<String> = rest.iter().filter(|a| *a != "--update").cloned().collect();
             parse_opts(&rest).and_then(|o| ufo(&o, update))
+        }
+        Some("masters") => {
+            let update = rest.iter().any(|a| a == "--update");
+            let rest: Vec<String> = rest.iter().filter(|a| *a != "--update").cloned().collect();
+            parse_opts(&rest).and_then(|o| masters(&o, update))
         }
         Some("fetch-testdata") => fetch_testdata(rest.first().map(String::as_str)),
         Some("check-all") => check_all(),
@@ -803,37 +811,63 @@ fn compare_tfm(ours: &[u8], reference: &[u8]) -> R<String> {
 /// Builds test/build/glyphs into a UFO and compares a manifest (every file
 /// of the UFO with its hash) with test/build/accepted.txt.
 fn ufo(o: &Opts, update: bool) -> R {
+    let glyphs = root().join("test/build/glyphs");
+    build_check(o, update, "ufo", "test/build", &["--family", "Sample", "-o", "Sample.ufo", &glyphs.to_string_lossy()], "Sample.ufo")
+}
+
+/// Builds the masters of test/masters/Sample.designspace into out/ and
+/// compares a manifest of out/ (UFOs + designspace) with
+/// test/masters/accepted.txt.
+fn masters(o: &Opts, update: bool) -> R {
+    let dir = root().join("test/masters");
+    build_check(
+        o,
+        update,
+        "masters",
+        "test/masters",
+        &[
+            "--designspace",
+            &dir.join("Sample.designspace").to_string_lossy(),
+            "-o",
+            "out",
+            "-I",
+            &dir.to_string_lossy(),
+            "-s",
+            "jobname=\"config/{source}.mp\"",
+            &dir.join("glyphs").to_string_lossy(),
+        ],
+        "out",
+    )
+}
+
+/// Runs `mpfont build ARGS` in a fresh work dir and compares a manifest
+/// (exit code, every file under work/RESULT with its hash) with
+/// TEST_DIR/accepted.txt.
+fn build_check(o: &Opts, update: bool, what: &str, test_dir: &str, args: &[&str], result: &str) -> R {
     if o.mpost.is_some() {
-        return Err("ufo tests `mpfont build`; use --bin".into());
+        return Err(format!("{what} tests `mpfont build`; use --bin"));
     }
     let mut prog = Program::from_opts(o)?;
     prog.pre = vec!["build".into()]; // not `run`
-    let work = o.out.clone().unwrap_or_else(|| root().join("build/xtask").join(format!("ufo-{}", os_name())));
+    let work = o.out.clone().unwrap_or_else(|| root().join("build/xtask").join(format!("{what}-{}", os_name())));
     fresh_dir(&work)?;
-    let glyphs = root().join("test/build/glyphs");
     let log = work.join("build.fot");
-    let rc = prog.run(
-        &["--family", "Sample", "-o", "Sample.ufo", &glyphs.to_string_lossy()],
-        &work,
-        Stdio::null(),
-        Some(&log),
-        &[],
-    )?;
+    let rc = prog.run(args, &work, Stdio::null(), Some(&log), &[])?;
     let fot = String::from_utf8_lossy(&fs::read(&log).unwrap_or_default()).replace('\r', "");
     print!("{fot}");
     let mut manifest = format!("exit={rc}
 ");
-    let ufo = work.join("Sample.ufo");
+    let out = work.join(result);
     let mut files = Vec::new();
-    collect_rel(&ufo, &ufo, &mut files)?;
+    collect_rel(&out, &out, &mut files)?;
     files.sort();
     for f in &files {
-        let bytes = fs::read(ufo.join(f)).map_err(|e| e.to_string())?;
+        let bytes = fs::read(out.join(f)).map_err(|e| e.to_string())?;
         manifest.push_str(&format!("  {f} {:016x}
 ", fnv1a(&bytes)));
     }
     fs::write(work.join("manifest.txt"), &manifest).map_err(|e| e.to_string())?;
-    let accepted = root().join("test/build/accepted.txt");
+    let accepted = root().join(test_dir).join("accepted.txt");
     if update {
         fs::write(&accepted, &manifest).map_err(|e| e.to_string())?;
         println!("wrote {}", accepted.display());
@@ -847,9 +881,9 @@ fn ufo(o: &Opts, update: bool) -> R {
     for c in &changes {
         println!("{c}");
     }
-    println!("manifest: {} changed lines vs test/build/accepted.txt  ({})", changes.len(), work.display());
+    println!("manifest: {} changed lines vs {test_dir}/accepted.txt  ({})", changes.len(), work.display());
     if rc != 0 || !changes.is_empty() {
-        return Err(format!("ufo: exit {rc}, {} changed lines", changes.len()));
+        return Err(format!("{what}: exit {rc}, {} changed lines", changes.len()));
     }
     Ok(())
 }
@@ -966,18 +1000,19 @@ fn check_all() -> R {
     manual(&opts_for(os_name(), "manual"), false)?;
     mf(&opts_for(os_name(), "mf"), false)?;
     ufo(&opts_for(os_name(), "ufo"), false)?;
+    masters(&opts_for(os_name(), "masters"), false)?;
     if !cfg!(windows) {
         println!("Windows exe not run here: run `cargo xtask check-all` on Windows to check both.");
         return Ok(());
     }
     println!("--- Linux binary (WSL)");
-    wsl("cargo xtask test --out build/check/linux/run && cargo xtask trap --out build/check/linux/trap          && cargo xtask manual --out build/check/linux/manual && cargo xtask mf --out build/check/linux/mf          && cargo xtask ufo --out build/check/linux/ufo")?;
+    wsl("cargo xtask test --out build/check/linux/run && cargo xtask trap --out build/check/linux/trap          && cargo xtask manual --out build/check/linux/manual && cargo xtask mf --out build/check/linux/mf          && cargo xtask ufo --out build/check/linux/ufo && cargo xtask masters --out build/check/linux/masters")?;
     // Samples run with SOURCE_DATE_EPOCH: whole bytes must match. Trap runs
     // use the clock: compare after masking dates and the banner only.
     println!("--- Linux vs Windows outputs");
     let mut differ = 0;
     let trap_all: Vec<&str> = TRAP_FILES.iter().copied().chain(["mtrap.fot", "mptrapin.fot"]).collect();
-    for (what, files) in [("run", SAMPLE_OUTPUTS), ("trap", trap_all.as_slice()), ("manual", &["manifest.txt"]), ("mf", &["manifest.txt", "logo10.tfm", "cmr10.tfm"]), ("ufo", &["manifest.txt"])] {
+    for (what, files) in [("run", SAMPLE_OUTPUTS), ("trap", trap_all.as_slice()), ("manual", &["manifest.txt"]), ("mf", &["manifest.txt", "logo10.tfm", "cmr10.tfm"]), ("ufo", &["manifest.txt"]), ("masters", &["manifest.txt"])] {
         for f in files {
             let l = fs::read(check.join("linux").join(what).join(f));
             let w = fs::read(check.join("windows").join(what).join(f));

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<designspace format="5.0">
+  <axes>
+    <axis tag="wght" name="weight" minimum="300" maximum="700" default="300"/>
+  </axes>
+  <sources>
+    <source filename="Sample-Light.ufo" name="Light" familyname="Sample" stylename="Light">
+      <location><dimension name="weight" xvalue="300"/></location>
+    </source>
+    <source filename="Sample-Bold.ufo" name="Bold" familyname="Sample" stylename="Bold">
+      <location><dimension name="weight" xvalue="700"/></location>
+    </source>
+  </sources>
+</designspace>

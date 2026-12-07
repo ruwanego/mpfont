@@ -1,0 +1,16 @@
+exit=0
+  Sample-Bold.ufo/fontinfo.plist 61e8a1ad187ab840
+  Sample-Bold.ufo/glyphs/D_.glif 0c735f0c1ca4a9bf
+  Sample-Bold.ufo/glyphs/I_.glif a20ee5b22ee1ec0f
+  Sample-Bold.ufo/glyphs/contents.plist c20dd013adcc73a8
+  Sample-Bold.ufo/glyphs/uni0D_20.glif 4102d679be0bb47a
+  Sample-Bold.ufo/layercontents.plist cb227ddd19669f13
+  Sample-Bold.ufo/metainfo.plist 98d7472144f51a11
+  Sample-Light.ufo/fontinfo.plist ef713b8ca6fa427b
+  Sample-Light.ufo/glyphs/D_.glif 276c7e430f73d687
+  Sample-Light.ufo/glyphs/I_.glif 7092e15b185f220e
+  Sample-Light.ufo/glyphs/contents.plist c20dd013adcc73a8
+  Sample-Light.ufo/glyphs/uni0D_20.glif e1a765a467d52c2e
+  Sample-Light.ufo/layercontents.plist cb227ddd19669f13
+  Sample-Light.ufo/metainfo.plist 98d7472144f51a11
+  Sample.designspace 993d8093ad05c405

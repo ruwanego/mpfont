@@ -108,21 +108,9 @@ pub fn build(opts: BuildOptions) -> Result<ExitCode, String> {
         eprintln!("{}: {}", e.file.display(), e.message);
     }
 
-    let mut font = norad::Font::new();
-    font.font_info.family_name = Some(opts.family.clone());
-    font.font_info.style_name = Some(opts.style.clone());
-    font.font_info.units_per_em = Some(opts.upm.into());
-    let count = collected.glyphs.len();
-    for g in collected.glyphs {
-        let mut glyph = norad::Glyph::new(&g.name);
-        glyph.width = g.data.width;
-        glyph.contours = g.data.contours;
-        glyph.anchors = g.data.anchors;
-        glyph.codepoints = norad::Codepoints::new(g.codepoints);
-        font.default_layer_mut().insert_glyph(glyph);
-    }
-    font.save(&opts.output).map_err(|e| format!("{}: {e}", opts.output.display()))?;
-    println!("{count} glyphs from {} files → {}", collected.files, opts.output.display());
+    let renamed = write_ufo(&opts.output, &opts.family, &opts.style, opts.upm, &collected.glyphs)?;
+    println!("{} glyphs from {} files → {}", collected.glyphs.len(), collected.files, opts.output.display());
+    print_renamed(renamed);
     if !collected.errors.is_empty() {
         eprintln!("{} error(s)", collected.errors.len());
         return Ok(ExitCode::from(1));
@@ -130,8 +118,35 @@ pub fn build(opts: BuildOptions) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// Writes one UFO (replacing `out`; see `check_output`). Non-ASCII glyph
+/// names are written in their ASCII form (`ufo::ascii_names`); returns how
+/// many.
+pub fn write_ufo(out: &Path, family: &str, style: &str, upm: u32, glyphs: &[GlyphOut]) -> Result<usize, String> {
+    let ascii: HashMap<String, String> = ufo::ascii_names(glyphs.iter().map(|g| g.name.as_str())).into_iter().collect();
+    let mut font = norad::Font::new();
+    font.font_info.family_name = Some(family.to_string());
+    font.font_info.style_name = Some(style.to_string());
+    font.font_info.units_per_em = Some(upm.into());
+    for g in glyphs {
+        let mut glyph = norad::Glyph::new(ascii.get(&g.name).unwrap_or(&g.name));
+        glyph.width = g.data.width;
+        glyph.contours = g.data.contours.clone();
+        glyph.anchors = g.data.anchors.clone();
+        glyph.codepoints = norad::Codepoints::new(g.codepoints.iter().copied());
+        font.default_layer_mut().insert_glyph(glyph);
+    }
+    font.save(out).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(ascii.len())
+}
+
+pub fn print_renamed(renamed: usize) {
+    if renamed > 0 {
+        println!("{renamed} non-ASCII glyph name(s) written as uniXXXX names (fontmake needs ASCII names)");
+    }
+}
+
 /// Directories contribute their *.mp files (not recursive), sorted by name.
-fn collect_inputs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+pub fn collect_inputs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
     for input in inputs {
         if input.is_dir() {
@@ -153,7 +168,7 @@ fn collect_inputs(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
 
 /// norad replaces the output directory as a whole, so only an existing UFO
 /// that holds none of the inputs may be replaced.
-fn check_output(out: &Path, files: &[PathBuf]) -> Result<(), String> {
+pub fn check_output(out: &Path, files: &[PathBuf]) -> Result<(), String> {
     if !out.exists() {
         return Ok(());
     }
