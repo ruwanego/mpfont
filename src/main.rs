@@ -3,8 +3,10 @@
 mod ffi;
 mod figure;
 mod finder;
+mod fontbuild;
 mod mp;
 mod resources;
+mod ufo;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -25,6 +27,40 @@ struct Cli {
 enum Command {
     /// Run MetaPost like `mpost`: terminal, log file, EPS/SVG output.
     Run(RunArgs),
+    /// Build a UFO font from MetaPost glyph files (one glyph per beginfig).
+    Build(BuildArgs),
+}
+
+#[derive(Args)]
+struct BuildArgs {
+    /// Output UFO directory (replaced if it is an existing UFO).
+    #[arg(short = 'o', long, value_name = "DIR.ufo")]
+    output: PathBuf,
+    /// Family name (fontinfo.plist).
+    #[arg(long, default_value = "Untitled")]
+    family: String,
+    /// Style name (fontinfo.plist).
+    #[arg(long, default_value = "Regular")]
+    style: String,
+    /// Units per em (fontinfo.plist); draw glyphs in these units.
+    #[arg(long, default_value_t = 1000)]
+    upm: u32,
+    /// Preload file (library mode: plain; mpost.mp ends with dump).
+    #[arg(long, value_name = "NAME", default_value = "plain")]
+    mem: String,
+    /// Number system.
+    #[arg(long, value_name = "NAME", default_value = "scaled",
+          value_parser = ["scaled", "double", "decimal"])]
+    numbersystem: String,
+    /// Extra directory to search for input files (repeatable).
+    #[arg(short = 'I', value_name = "DIR")]
+    include: Vec<PathBuf>,
+    /// Set an internal: NAME=NUMBER or NAME="STRING" (repeatable).
+    #[arg(short = 's', value_name = "NAME=VALUE")]
+    set: Vec<String>,
+    /// Glyph files (.mp) and/or directories of them.
+    #[arg(required = true, value_name = "FILE|DIR")]
+    inputs: Vec<PathBuf>,
 }
 
 #[derive(Args)]
@@ -75,6 +111,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Run(args) => run(args),
+        Command::Build(args) => build(args),
     };
     match result {
         Ok(code) => code,
@@ -128,6 +165,21 @@ fn run(args: RunArgs) -> Result<ExitCode, String> {
         return Ok(exit(history));
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn build(args: BuildArgs) -> Result<ExitCode, String> {
+    let sets = args.set.iter().map(|s| mp::parse_set(s)).collect::<Result<_, _>>()?;
+    fontbuild::build(fontbuild::BuildOptions {
+        inputs: args.inputs,
+        output: args.output,
+        family: args.family,
+        style: args.style,
+        upm: args.upm,
+        mem: args.mem,
+        numbersystem: args.numbersystem,
+        include: args.include,
+        sets,
+    })
 }
 
 /// mpost "Discover the mem name": `&NAME rest` selects preload NAME.

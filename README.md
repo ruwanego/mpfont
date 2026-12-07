@@ -6,7 +6,38 @@ installation, SVG round-trip or conversion scripts are needed. You then build
 OTF/TTF or variable fonts from the UFOs with
 [fontmake](https://github.com/googlefonts/fontmake).
 
-Status: **in development**. Nothing builds yet.
+Status: **in development**. Working: `mpfont run` (like `mpost`) and
+`mpfont build` (one UFO). Not yet: masters/designspace, features
+pass-through, preview.
+
+## Usage
+
+```sh
+mpfont run glyph.mp                        # like mpost: EPS/SVG, log, TFM
+mpfont build glyphs/ -o MyFont.ufo --family "My Font"
+fontmake -u MyFont.ufo -o otf              # then compile with fontmake
+```
+
+### How `mpfont build` maps MetaPost to UFO
+
+Each `.mp` file (or each `.mp` file in a directory) runs in its own MetaPost
+instance with `plain` preloaded. Each `beginfig … endfig` becomes one glyph.
+
+| UFO | From |
+|---|---|
+| glyph name | `special "glyph:NAME"`; else the file name, if the file has one figure; else `uniXXXX` from the charcode |
+| Unicode | `special "unicode:0D15[,…]"` (hex); else from the name: one-character names (`a`, `ക`), `uniXXXX`, `uXXXXX`. Names with a `.suffix` (alternates) get none |
+| contours | every `fill` path, cubic Béziers as they are. A segment whose control points lie on its chord (`--`, scaled squares) becomes a line |
+| anchors | `label("name", z)`: the label text is the anchor name, placed where MetaPost's SVG output puts the text, as in Nupuram's `def anchor = label enddef` |
+| advance width | `charwd`; if it is 0, the right edge of the picture's bounds (`setbounds`) |
+| fontinfo | `--family`, `--style`, `--upm` |
+
+`draw` strokes are previews and are left out. `filldraw` pens, clips and open
+fill paths give warnings. MetaPost errors print the transcript and make the
+exit status 1. The UFO is still written, as mpost writes its output.
+
+An existing output directory is replaced only if it is a UFO and holds none
+of the inputs.
 
 ## Planned features (v1)
 
@@ -47,6 +78,8 @@ cargo xtask test        # `mpfont run` samples
 cargo xtask trap        # T1: MetaPost trap test (test/trap/README.md)
 cargo xtask manual      # T2: manual + tutorial figures (test/manual/README.md)
 cargo xtask mf          # T3: METAFONT logo10 + cmr10 via mfplain (test/mf/README.md)
+cargo xtask ufo         # `mpfont build` of test/build/glyphs vs a baseline
+cargo xtask unit        # unit + library-mode tests (in WSL on Windows)
 cargo xtask check-all   # all of the above; on Windows also the Linux build
                         # in WSL and a Linux-vs-Windows output compare
 cargo xtask fetch-testdata [REV]   # refresh test/ref from TeX Live SVN

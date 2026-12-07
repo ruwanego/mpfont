@@ -24,3 +24,6 @@ asks that John Hobby stay credited as author of the manual and mpgraph.
 Computer Modern fonts and their TFM files (TeX Live `fonts/source/public`,
 `fonts/tfm/public`), unmodified. Knuth's terms: they may be used and
 distributed freely, but changed versions must not keep the same file names.
+
+Rust crates (linked into mpfont): clap, norad and their dependencies;
+see `Cargo.lock`. norad: MIT OR Apache-2.0 (linebender).

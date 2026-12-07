@@ -1,0 +1,10 @@
+exit=0
+  fontinfo.plist c5be45083f7e4bab
+  glyphs/a.glif 34cc01cac11b2a3d
+  glyphs/b.alt.glif 3a6957ed9b5a0b6d
+  glyphs/contents.plist 93a73ac0fec58c44
+  glyphs/o.glif ca49f1876f202bfb
+  glyphs/period.glif 19ecfdd6d7661cba
+  glyphs/uni0D_15.glif 413db18315704b58
+  layercontents.plist cb227ddd19669f13
+  metainfo.plist 98d7472144f51a11
