@@ -1,0 +1,514 @@
+//! Project tasks: `cargo xtask <command>`. Std only; runs natively on Linux
+//! and Windows (no bash, no PowerShell).
+
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Stdio};
+use std::time::{Duration, SystemTime};
+
+type R<T = ()> = Result<T, String>;
+
+const USAGE: &str = "\
+usage: cargo xtask <command> [options]
+
+commands:
+  dist                 build Linux and Windows release binaries into build/dist/
+                       (on Windows this runs in WSL, which has the mingw cross compiler)
+  test   [--bin P] [--out DIR]
+                       `mpfont run` samples from test/run
+  trap   [--bin P | --mpost P] [--out DIR] [--against accepted|expected|DIR] [-- ARGS]
+                       T1 MetaPost trap test; fails if any output differs from the baseline
+                       (default baseline: test/trap/accepted). ARGS go to the program.
+  fetch-testdata [REV] export reference test data from TeX Live SVN into test/ref/
+  check-all            dist, then test + trap with every binary this OS can run;
+                       on Windows also the Linux binary (in WSL) and a byte-compare
+
+  --bin P    mpfont binary (default: build/dist/mpfont[.exe] for this OS)
+  --mpost P  an mpost-compatible program instead of mpfont (e.g. MiKTeX mpost)
+
+environment:
+  MPFONT_WSL_DISTRO  WSL distribution for dist/check-all on Windows (default Ubuntu-24.04)
+  SVN                svn program for fetch-testdata (default: svn)
+  TL_SVN_BASE        TeX Live SVN root (default: svn://tug.org/texlive/trunk)";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let rest = args.get(1..).unwrap_or(&[]);
+    let result = match args.first().map(String::as_str) {
+        Some("dist") => dist(),
+        Some("test") => parse_opts(rest).and_then(|o| run_samples(&o)),
+        Some("trap") => parse_opts(rest).and_then(|o| trap(&o)),
+        Some("fetch-testdata") => fetch_testdata(rest.first().map(String::as_str)),
+        Some("check-all") => check_all(),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("xtask: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+// ---- common -----------------------------------------------------------------
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).parent().expect("xtask has a parent").to_path_buf()
+}
+
+fn os_name() -> &'static str {
+    if cfg!(windows) { "windows" } else { "linux" }
+}
+
+fn absolute(p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        env::current_dir().expect("current dir").join(p)
+    }
+}
+
+#[derive(Default)]
+struct Opts {
+    bin: Option<PathBuf>,
+    mpost: Option<PathBuf>,
+    out: Option<PathBuf>,
+    against: Option<String>,
+    extra: Vec<String>,
+}
+
+fn parse_opts(args: &[String]) -> R<Opts> {
+    let mut o = Opts::default();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = || it.next().cloned().ok_or(format!("{a} needs a value"));
+        match a.as_str() {
+            "--bin" => o.bin = Some(absolute(Path::new(&value()?))),
+            "--mpost" => o.mpost = Some(absolute(Path::new(&value()?))),
+            "--out" => o.out = Some(absolute(Path::new(&value()?))),
+            "--against" => o.against = Some(value()?),
+            "--" => {
+                o.extra = it.by_ref().cloned().collect();
+            }
+            _ => return Err(format!("unknown option {a:?}\n\n{USAGE}")),
+        }
+    }
+    Ok(o)
+}
+
+/// The program to test plus the arguments that come before the job's own.
+struct Program {
+    exe: PathBuf,
+    pre: Vec<String>,
+}
+
+impl Program {
+    fn from_opts(o: &Opts) -> R<Program> {
+        let (exe, mut pre) = match &o.mpost {
+            Some(p) => (p.clone(), vec![]),
+            None => (
+                o.bin.clone().unwrap_or_else(|| {
+                    root().join("build/dist").join(format!("mpfont{}", env::consts::EXE_SUFFIX))
+                }),
+                vec!["run".to_string()],
+            ),
+        };
+        if !exe.is_file() {
+            return Err(format!("{} not found (run `cargo xtask dist` first?)", exe.display()));
+        }
+        pre.extend(o.extra.iter().cloned());
+        Ok(Program { exe, pre })
+    }
+
+    /// Runs in `dir`; stdout+stderr go to `log` (or nowhere). Returns the exit code.
+    fn run(&self, args: &[&str], dir: &Path, stdin: Stdio, log: Option<&Path>, env: &[(&str, &str)]) -> R<i32> {
+        let mut cmd = Command::new(&self.exe);
+        cmd.args(&self.pre).args(args).current_dir(dir).stdin(stdin);
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        match log {
+            Some(path) => {
+                let f = fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let f2 = f.try_clone().map_err(|e| e.to_string())?;
+                cmd.stdout(f).stderr(f2);
+            }
+            None => {
+                cmd.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        }
+        let status = cmd.status().map_err(|e| format!("{}: {e}", self.exe.display()))?;
+        Ok(status.code().unwrap_or(-1))
+    }
+}
+
+fn fresh_dir(dir: &Path) -> R {
+    if dir.exists() {
+        fs::remove_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))
+}
+
+fn copy(from: &Path, to: &Path) -> R {
+    fs::copy(from, to).map(|_| ()).map_err(|e| format!("copy {}: {e}", from.display()))
+}
+
+fn run_tool(cmd: &mut Command) -> R {
+    let status = cmd.status().map_err(|e| format!("{:?}: {e}", cmd.get_program()))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{:?} failed: {status}", cmd.get_program()))
+    }
+}
+
+// ---- dist -------------------------------------------------------------------
+
+const WIN_TARGET: &str = "x86_64-pc-windows-gnu";
+
+fn dist() -> R {
+    if cfg!(windows) {
+        return wsl("cargo xtask dist");
+    }
+    let root = root();
+    let target_dir = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from).unwrap_or_else(|| {
+        // Outside /mnt/c: building on the Windows filesystem is slow.
+        PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".cache/mpfont-target")
+    });
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    for target in [None, Some(WIN_TARGET)] {
+        let mut cmd = Command::new(&cargo);
+        cmd.current_dir(&root)
+            .env("CARGO_TARGET_DIR", &target_dir)
+            .args(["build", "-q", "--release", "-p", "mpfont"]);
+        if let Some(t) = target {
+            cmd.args(["--target", t]);
+        }
+        run_tool(&mut cmd)?;
+    }
+    let dist = root.join("build/dist");
+    fs::create_dir_all(&dist).map_err(|e| e.to_string())?;
+    copy(&target_dir.join("release/mpfont"), &dist.join("mpfont"))?;
+    copy(&target_dir.join(WIN_TARGET).join("release/mpfont.exe"), &dist.join("mpfont.exe"))?;
+    for name in ["mpfont", "mpfont.exe"] {
+        let len = fs::metadata(dist.join(name)).map(|m| m.len()).unwrap_or(0);
+        println!("build/dist/{name}  {len} bytes");
+    }
+    Ok(())
+}
+
+/// Windows only: runs `command` with bash in WSL, in the repo directory.
+/// `--exec` skips wsl.exe's own shell, so `$HOME` is expanded by bash only.
+fn wsl(command: &str) -> R {
+    let distro = env::var("MPFONT_WSL_DISTRO").unwrap_or_else(|_| "Ubuntu-24.04".into());
+    let full = format!("export CARGO_TARGET_DIR=\"${{CARGO_TARGET_DIR:-$HOME/.cache/mpfont-target}}\"; {command}");
+    run_tool(Command::new("wsl").args(["-d", &distro, "--cd", &wsl_path(&root()), "--exec", "bash", "-lc", &full]))
+}
+
+/// C:\Users\x → /mnt/c/Users/x
+fn wsl_path(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let b = s.as_bytes();
+    if b.len() >= 2 && b[1] == b':' {
+        format!("/mnt/{}{}", s[..1].to_ascii_lowercase(), &s[2..])
+    } else {
+        s
+    }
+}
+
+// ---- test: `mpfont run` samples ---------------------------------------------
+
+struct Sample {
+    args: &'static [&'static str],
+    /// Output file that must exist; None = the run must fail.
+    output: Option<&'static str>,
+}
+
+const SAMPLES: &[Sample] = &[
+    Sample { args: &["square"], output: Some("square-1.svg") },
+    Sample { args: &["sets"], output: Some("sets.2") },
+    Sample {
+        args: &["-s", "outputformat=\"svg\"", "-s", "outputtemplate=\"%j-%c.svg\"", "sets"],
+        output: Some("sets-2.svg"),
+    },
+    Sample { args: &["-I", "inc", "uses-include"], output: Some("uses-include-3.svg") },
+    Sample { args: &["uses-include"], output: None }, // helper.mp only via -I
+];
+
+fn sample_dir(o: &Opts) -> PathBuf {
+    o.out.clone().unwrap_or_else(|| root().join("build/xtask").join(format!("run-{}", os_name())))
+}
+
+fn run_samples(o: &Opts) -> R {
+    if o.mpost.is_some() {
+        return Err("test checks mpfont options (-I); use --bin".into());
+    }
+    let prog = Program::from_opts(o)?;
+    let src = root().join("test/run");
+    let work = sample_dir(o);
+    fresh_dir(&work)?;
+    fs::create_dir_all(work.join("inc")).map_err(|e| e.to_string())?;
+    for name in ["square.mp", "sets.mp", "uses-include.mp", "inc/helper.mp"] {
+        copy(&src.join(name), &work.join(name))?;
+    }
+    let mut failed = 0;
+    for s in SAMPLES {
+        let rc = prog.run(s.args, &work, Stdio::null(), None, &[("SOURCE_DATE_EPOCH", "1700000000")])?;
+        let ok = match s.output {
+            Some(out) => rc == 0 && work.join(out).is_file(),
+            None => rc != 0,
+        };
+        let want = s.output.map_or("exit != 0".to_string(), |o| format!("exit 0 + {o}"));
+        println!("{}  mpfont run {}  (want {want}, got exit {rc})", if ok { "ok  " } else { "FAIL" }, s.args.join(" "));
+        failed += !ok as usize;
+    }
+    if failed > 0 {
+        return Err(format!("{failed} of {} samples failed", SAMPLES.len()));
+    }
+    println!("all {} samples passed ({})", SAMPLES.len(), work.display());
+    Ok(())
+}
+
+const SAMPLE_OUTPUTS: &[&str] = &["square-1.svg", "sets.2", "sets-2.svg", "uses-include-3.svg"];
+
+// ---- trap: T1 ---------------------------------------------------------------
+
+const TRAP_FILES: &[&str] = &["mtrap.log", "mtrap.0", "mtrap.1", "writeo", "writeo.2", "mptrapin.log"];
+
+fn trap_dir(o: &Opts) -> PathBuf {
+    o.out.clone().unwrap_or_else(|| root().join("build/xtask").join(format!("trap-{}", os_name())))
+}
+
+/// Procedure of TeX Live mplibdir/mptraptest.test.
+fn trap(o: &Opts) -> R {
+    let prog = Program::from_opts(o)?;
+    let refdir = root().join("test/ref/trap");
+    let work = trap_dir(o);
+    fresh_dir(&work)?;
+    for name in ["trapf.tfm", "mtrap.mp", "trap.mp", "trap.mpx"] {
+        copy(&refdir.join(name), &work.join(name))?;
+    }
+    // trap.mpx must be newer than trap.mp, else MetaPost regenerates it.
+    // (fs::copy keeps the source mtime on Windows.)
+    fs::File::options()
+        .write(true)
+        .open(work.join("trap.mpx"))
+        .and_then(|f| f.set_modified(SystemTime::now() + Duration::from_secs(2)))
+        .map_err(|e| format!("trap.mpx: {e}"))?;
+
+    let rc1 = prog.run(&["--ini", "mtrap"], &work, Stdio::null(), Some(&work.join("mtrap.fot")), &[])?;
+    let input = fs::File::open(refdir.join("mptrap1.in")).map_err(|e| format!("mptrap1.in: {e}"))?;
+    let rc2 = prog.run(&["--ini", "--jobname=trap"], &work, input.into(), Some(&work.join("mptrapin.fot")), &[])?;
+    // Both stages end with errors on purpose (history 2).
+    println!("mtrap exit {rc1}, trap exit {rc2}");
+    if work.join("trap.log").is_file() {
+        fs::rename(work.join("trap.log"), work.join("mptrapin.log")).map_err(|e| e.to_string())?;
+    }
+
+    let (against, label) = match o.against.as_deref() {
+        None | Some("accepted") => (root().join("test/trap/accepted"), "test/trap/accepted".to_string()),
+        Some("expected") => (refdir.clone(), "test/ref/trap (MetaPost 1.203)".to_string()),
+        Some(dir) => (absolute(Path::new(dir)), dir.to_string()),
+    };
+    let total = judge(&work, &against, &label);
+    println!("TOTAL remaining changed lines: {total}  ({})", work.display());
+    if total > 0 {
+        return Err(format!("trap: {total} changed lines vs {label}"));
+    }
+    Ok(())
+}
+
+/// Compares the trap outputs after removing the differences mptrap.readme
+/// allows. Returns the number of changed lines.
+fn judge(work: &Path, against: &Path, label: &str) -> usize {
+    let mut total = 0;
+    for name in TRAP_FILES {
+        let (Ok(ours), Ok(theirs)) = (fs::read(work.join(name)), fs::read(against.join(name))) else {
+            println!("== {name}: MISSING");
+            total += 1;
+            continue;
+        };
+        let a = normalize(&String::from_utf8_lossy(&theirs));
+        let b = normalize(&String::from_utf8_lossy(&ours));
+        let changes = diff(&a, &b);
+        println!("== {name}: {} changed lines vs {label}", changes.len());
+        for line in changes.iter().take(60) {
+            println!("{line}");
+        }
+        total += changes.len();
+    }
+    total
+}
+
+/// Allowed differences (mptrap.readme): 1. dates and the banner; 2./3.
+/// memory/string usage and capacity statistics. Also: CRs and the "./"
+/// kpathsea prints before file names.
+fn normalize(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut skipping = false;
+    for (i, raw) in text.split('\n').enumerate() {
+        let mut l = raw.replace('\r', "");
+        if skipping {
+            // Ends with the line " NNN symbolic tokens" (inclusive).
+            let t = l.trim_start();
+            let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+            if digits > 0 && t[digits..].starts_with(" symbolic tokens") {
+                skipping = false;
+            }
+            continue;
+        }
+        if l.starts_with("Here is how much of MetaPost") && l.contains("memory you used:") {
+            skipping = true;
+            continue;
+        }
+        if i == 0 && l.starts_with("This is MetaPost") {
+            l = "<banner>".into();
+        } else if l.starts_with("Memory usage ") {
+            l = "<Memory usage>".into();
+        } else if l.starts_with("String usage ") {
+            l = "<String usage>".into();
+        }
+        if let Some(p) = l.find("%%CreationDate:") {
+            l = format!("{}%%CreationDate: <date>", &l[..p]);
+        }
+        out.push(mask_dates(&l).replace("(./", "("));
+    }
+    if out.last().is_some_and(String::is_empty) {
+        out.pop(); // trailing newline
+    }
+    out
+}
+
+/// Byte-exact except the banner line, dates and CR (for Linux vs Windows:
+/// terminal transcripts get CRLF on Windows because stdout is text mode).
+fn dates_masked(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .replace('\r', "")
+        .split('\n')
+        .enumerate()
+        .map(|(i, l)| if i == 0 && l.starts_with("This is MetaPost") { "<banner>".into() } else { mask_dates(l) })
+        .collect()
+}
+
+/// Replaces dates like 2026.12.07:1258 with <date>.
+fn mask_dates(l: &str) -> String {
+    const PAT: &[u8] = b"dddd.dd.dd:dddd";
+    let b = l.as_bytes();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < b.len() {
+        let hit = b.len() - i >= PAT.len()
+            && PAT.iter().zip(&b[i..]).all(|(p, c)| if *p == b'd' { c.is_ascii_digit() } else { p == c });
+        if hit {
+            out.push_str("<date>");
+            i += PAT.len();
+        } else {
+            let ch = l[i..].chars().next().expect("char boundary");
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// Minimal line diff (LCS): "<N old" / ">N new" lines, in order.
+fn diff(a: &[String], b: &[String]) -> Vec<String> {
+    let (n, m) = (a.len(), b.len());
+    // lcs[i][j] = LCS length of a[i..] and b[j..]
+    let mut lcs = vec![0u32; (n + 1) * (m + 1)];
+    let at = |i: usize, j: usize| i * (m + 1) + j;
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[at(i, j)] =
+                if a[i] == b[j] { lcs[at(i + 1, j + 1)] + 1 } else { lcs[at(i + 1, j)].max(lcs[at(i, j + 1)]) };
+        }
+    }
+    let (mut i, mut j, mut out) = (0, 0, Vec::new());
+    while i < n || j < m {
+        if i < n && j < m && a[i] == b[j] {
+            i += 1;
+            j += 1;
+        } else if j == m || (i < n && lcs[at(i + 1, j)] >= lcs[at(i, j + 1)]) {
+            out.push(format!("<{:>5} {}", i + 1, a[i]));
+            i += 1;
+        } else {
+            out.push(format!(">{:>5} {}", j + 1, b[j]));
+            j += 1;
+        }
+    }
+    out
+}
+
+// ---- fetch-testdata ---------------------------------------------------------
+
+fn fetch_testdata(rev: Option<&str>) -> R {
+    let svn = env::var("SVN").unwrap_or_else(|_| "svn".into());
+    let base = env::var("TL_SVN_BASE").unwrap_or_else(|_| "svn://tug.org/texlive/trunk".into());
+    let out = Command::new(&svn)
+        .args(["info", "--show-item", "revision", "-r", rev.unwrap_or("HEAD"), &base])
+        .output()
+        .map_err(|e| format!("{svn}: {e} (set SVN=path/to/svn)"))?;
+    if !out.status.success() {
+        return Err(format!("svn info: {}", String::from_utf8_lossy(&out.stderr)));
+    }
+    let rev = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let dest = root().join("test/ref");
+    // T1: MetaPost trap test (mplibdir/mptraptest.test). trapf.tfm is not
+    // fetched: it is built once with `pltotf trapf.pl trapf.tfm` and committed.
+    let trap = [
+        "mtrap.mp", "mtrap.log", "mtrap.0", "mtrap.1", "writeo", "writeo.2", "trap.mp", "trap.mpx",
+        "trapf.pl", "mptrap1.in", "mptrapin.log", "mptrap.diffs", "mptrap.readme",
+    ];
+    fs::create_dir_all(dest.join("trap")).map_err(|e| e.to_string())?;
+    for f in trap {
+        let url = format!("{base}/Build/source/texk/web2c/triptrap/{f}");
+        run_tool(Command::new(&svn).args(["export", "-q", "--force", "-r", &rev, &url]).arg(dest.join("trap").join(f)))?;
+    }
+    fs::write(dest.join("REVISION"), format!("source: {base}\nrevision: {rev}\n")).map_err(|e| e.to_string())?;
+    println!("test/ref at r{rev}");
+    Ok(())
+}
+
+// ---- check-all --------------------------------------------------------------
+
+fn check_all() -> R {
+    dist()?;
+    let check = root().join("build/check");
+    let opts_for = |os: &str, what: &str| Opts { out: Some(check.join(os).join(what)), ..Opts::default() };
+    run_samples(&opts_for(os_name(), "run"))?;
+    trap(&opts_for(os_name(), "trap"))?;
+    if !cfg!(windows) {
+        println!("Windows exe not run here: run `cargo xtask check-all` on Windows to check both.");
+        return Ok(());
+    }
+    println!("--- Linux binary (WSL)");
+    wsl("cargo xtask test --out build/check/linux/run && cargo xtask trap --out build/check/linux/trap")?;
+    // Samples run with SOURCE_DATE_EPOCH: whole bytes must match. Trap runs
+    // use the clock: compare after masking dates and the banner only.
+    println!("--- Linux vs Windows outputs");
+    let mut differ = 0;
+    let trap_all: Vec<&str> = TRAP_FILES.iter().copied().chain(["mtrap.fot", "mptrapin.fot"]).collect();
+    for (what, files) in [("run", SAMPLE_OUTPUTS), ("trap", trap_all.as_slice())] {
+        for f in files {
+            let l = fs::read(check.join("linux").join(what).join(f));
+            let w = fs::read(check.join("windows").join(what).join(f));
+            let same = match (&l, &w) {
+                (Ok(a), Ok(b)) if what == "run" => a == b,
+                (Ok(a), Ok(b)) => dates_masked(a) == dates_masked(b),
+                _ => false,
+            };
+            println!("{}  {what}/{f}", if same { "identical" } else { "DIFFERS  " });
+            differ += !same as usize;
+        }
+    }
+    if differ > 0 {
+        return Err(format!("{differ} outputs differ between Linux and Windows"));
+    }
+    println!("check-all passed: Linux and Windows builds, samples, trap, byte-identical outputs");
+    Ok(())
+}

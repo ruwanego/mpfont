@@ -28,10 +28,31 @@ variable and color fonts* (2025, arXiv:2502.07386), and the
 ## Layout
 
 ```
+src/            mpfont (Rust) + glue.c, the C API over mplib
 vendor/mplib/   upstream MetaPost library sources (TeX Live SVN snapshot)
+vendor/cweb/    CWEB, used at build time to tangle the .w sources
 mp/             bundled MetaPost macro files and fonts
-scripts/        maintenance scripts
+xtask/          project tasks (cargo xtask)
+test/           samples, reference data (test/ref), trap test baseline
+scripts/        upstream sync script (used by GitHub Actions)
 ```
+
+## Development
+
+Project tasks are Rust (`xtask/`), so they run the same on Linux and Windows:
+
+```sh
+cargo xtask dist        # Linux + Windows binaries into build/dist/
+cargo xtask test        # `mpfont run` samples
+cargo xtask trap        # T1: MetaPost trap test (test/trap/README.md)
+cargo xtask check-all   # all of the above; on Windows also the Linux build
+                        # in WSL and a Linux-vs-Windows output compare
+cargo xtask fetch-testdata [REV]   # refresh test/ref from TeX Live SVN
+```
+
+The Windows exe is cross-compiled with mingw-w64 in Linux/WSL
+(`dist` on Windows runs in WSL, distribution `MPFONT_WSL_DISTRO`, default
+Ubuntu-24.04).
 
 ## Upstream sync
 

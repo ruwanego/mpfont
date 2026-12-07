@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version = "0.0.0"
+edition = "2021"
+description = "Project tasks for mpfont: cargo xtask <command>"
+license = "MIT"
+publish = false
+
+# std only: runs natively on Linux and Windows without extra tools.
+[dependencies]
