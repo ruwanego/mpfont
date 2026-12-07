@@ -3,6 +3,7 @@
 # Run in Linux/WSL. Targets:
 #   make ctangle  build a large-capacity ctangle from upstream CWEB sources
 #   make tangle   CWEB sources (vendor/mplib/*.w) -> build/gen/*.c,*.h
+#   make lib      build/obj-$(TARGET)/libmplibcore.a   (TARGET=linux|win)
 #
 # Variables:
 #   CWEB_SRC  checkout of https://github.com/ascherer/cweb (tag 2025-07-27)
@@ -24,9 +25,64 @@ WEBS    := mp mpmath mpmathdouble mpmathdecimal mpstrings psout svgout tfmin
 
 STAMPS  := $(WEBS:%=$(GEN)/%.stamp)
 
-.PHONY: all ctangle tangle clean
+# ---- compile ---------------------------------------------------------------
+# TARGET=linux (native gcc) or TARGET=win (mingw-w64 cross).
+TARGET  ?= linux
+ifeq ($(TARGET),win)
+CC      := x86_64-w64-mingw32-gcc
+AR      := x86_64-w64-mingw32-ar
+EXE     := .exe
+else ifeq ($(TARGET),linux)
+CC      := gcc
+AR      := ar
+EXE     :=
+else
+$(error TARGET must be linux or win)
+endif
 
-all: tangle
+OBJ      := build/obj-$(TARGET)
+CPPFLAGS := -Ishim -I$(GEN) -I$(VENDOR)
+CFLAGS   ?= -O2 -std=gnu11
+
+# mplib core (tangled) + mputil (plain C in vendor/) + mpfont stubs
+CORE_OBJS := $(WEBS:%=$(OBJ)/%.o)
+UTIL_SRCS := avl.c decNumber.c decContext.c
+UTIL_OBJS := $(UTIL_SRCS:%.c=$(OBJ)/%.o)
+STUB_OBJS := $(OBJ)/stubs.o
+LIB       := $(OBJ)/libmplibcore.a
+
+.PHONY: all ctangle tangle lib clean
+
+all: lib
+
+lib: $(LIB)
+
+$(LIB): $(CORE_OBJS) $(UTIL_OBJS) $(STUB_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+$(CORE_OBJS): $(OBJ)/%.o: $(GEN)/%.stamp shim/w2c/config.h shim/png.h | $(OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $(GEN)/$*.c -o $@
+
+$(UTIL_OBJS): $(OBJ)/%.o: $(VENDOR)/%.c | $(OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+$(OBJ)/stubs.o: src/stubs.c $(STAMPS) | $(OBJ)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+$(OBJ):
+	mkdir -p $@
+
+# Link probe: one MetaPost job through the library (no plain.mp needed).
+PROBE := $(OBJ)/linkprobe$(EXE)
+.PHONY: probe
+probe: $(PROBE)
+$(PROBE): src/linkprobe.c $(LIB)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(LIB) -lz -lm -o $@
+ifeq ($(TARGET),win)
+probe: LDFLAGS += -static
+$(PROBE): CFLAGS += -static
+endif
 
 # Stock CWEB tables are too small for mp.w (1.2 MB). Raise them to TeX Live's
 # values (texk/web2c/cwebdir/{comm,ctang}-w2c.ch) by patching the pre-tangled C
