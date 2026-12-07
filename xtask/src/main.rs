@@ -24,6 +24,9 @@ commands:
                        T2: MetaPost manual + tutorial figures (btex labels = empty
                        stub pictures); compares exit codes, error counts and
                        output hashes with test/manual/accepted.txt (--update rewrites it)
+  mf     [--bin P] [--out DIR] [--update]
+                       T3: METAFONT logo10 + cmr10 via mfplain.mp; TFM must match
+                       TeX Live's; output hashes vs test/mf/accepted.txt
   fetch-testdata [REV] export reference test data from TeX Live SVN into test/ref/
   check-all            dist, then test + trap with every binary this OS can run;
                        on Windows also the Linux binary (in WSL) and a byte-compare
@@ -47,6 +50,11 @@ fn main() -> ExitCode {
             let update = rest.iter().any(|a| a == "--update");
             let rest: Vec<String> = rest.iter().filter(|a| *a != "--update").cloned().collect();
             parse_opts(&rest).and_then(|o| manual(&o, update))
+        }
+        Some("mf") => {
+            let update = rest.iter().any(|a| a == "--update");
+            let rest: Vec<String> = rest.iter().filter(|a| *a != "--update").cloned().collect();
+            parse_opts(&rest).and_then(|o| mf(&o, update))
         }
         Some("fetch-testdata") => fetch_testdata(rest.first().map(String::as_str)),
         Some("check-all") => check_all(),
@@ -652,6 +660,125 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3))
 }
 
+// ---- mf: T3 -----------------------------------------------------------------
+
+/// METAFONT fonts run through mfplain.mp; their TFM files from TeX Live are
+/// the reference.
+const MF_FONTS: &[&str] = &["logo10", "cmr10"];
+
+fn mf(o: &Opts, update: bool) -> R {
+    if o.mpost.is_some() {
+        return Err("mf runs mpfont (`--mem mfplain`); use --bin".into());
+    }
+    let prog = Program::from_opts(o)?;
+    let refdir = root().join("test/ref/mf");
+    let work = o.out.clone().unwrap_or_else(|| root().join("build/xtask").join(format!("mf-{}", os_name())));
+    fresh_dir(&work)?;
+    for f in list_files(&refdir)? {
+        if f.ends_with(".mf") {
+            copy(&refdir.join(&f), &work.join(&f))?;
+        }
+    }
+    copy(&root().join("test/ref/base/mfplain.mp"), &work.join("mfplain.mp"))?;
+
+    let mut manifest = String::new();
+    let mut failures = Vec::new();
+    for font in MF_FONTS {
+        let before = list_files(&work)?;
+        let log = work.join(format!("{font}.fot"));
+        let cmd = format!("\\mode=localfont; input {font}");
+        let rc = prog.run(
+            &["--mem", "mfplain", "--interaction=nonstopmode", &cmd],
+            &work,
+            Stdio::null(),
+            Some(&log),
+            &[("SOURCE_DATE_EPOCH", "1700000000")],
+        )?;
+        let fot = String::from_utf8_lossy(&fs::read(&log).unwrap_or_default()).into_owned();
+        let errors = fot.lines().filter(|l| l.starts_with('!')).count();
+        let mut outputs: Vec<String> = list_files(&work)?
+            .into_iter()
+            .filter(|f| !before.contains(f) && !f.ends_with(".log") && !f.ends_with(".fot"))
+            .collect();
+        outputs.sort_by_key(|f| natural_key(f));
+        manifest.push_str(&format!("{font} exit={rc} errors={errors} outputs={}\n", outputs.len()));
+        for f in &outputs {
+            let bytes = fs::read(work.join(f)).map_err(|e| e.to_string())?;
+            manifest.push_str(&format!("  {f} {:016x}\n", fnv1a(&normalize_output(&bytes))));
+        }
+        let tfm = match (fs::read(work.join(format!("{font}.tfm"))), fs::read(refdir.join(format!("{font}.tfm")))) {
+            (Ok(ours), Ok(knuth)) => compare_tfm(&ours, &knuth),
+            _ => Err("TFM missing".to_string()),
+        };
+        let chars = outputs.len().saturating_sub(1); // minus the .tfm
+        match &tfm {
+            Ok(note) => println!("{font}: exit {rc}, {errors} errors, {chars} glyphs; TFM matches TeX Live's {note}"),
+            Err(e) => println!("{font}: exit {rc}, {errors} errors, {chars} glyphs; TFM: {e}"),
+        }
+        if rc != 0 || errors > 0 || tfm.is_err() {
+            failures.push(font.to_string());
+        }
+    }
+    fs::write(work.join("manifest.txt"), &manifest).map_err(|e| e.to_string())?;
+
+    let accepted = root().join("test/mf/accepted.txt");
+    if update {
+        fs::create_dir_all(accepted.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::write(&accepted, &manifest).map_err(|e| e.to_string())?;
+        println!("wrote {}", accepted.display());
+    } else {
+        let theirs = fs::read_to_string(&accepted).map_err(|e| format!("{}: {e}", accepted.display()))?;
+        let a: Vec<String> = theirs.lines().map(String::from).collect();
+        let b: Vec<String> = manifest.lines().map(String::from).collect();
+        let changes = diff(&a, &b);
+        for c in &changes {
+            println!("{c}");
+        }
+        println!("manifest: {} changed lines vs test/mf/accepted.txt  ({})", changes.len(), work.display());
+        if !changes.is_empty() {
+            failures.push("manifest".into());
+        }
+    }
+    if !failures.is_empty() {
+        return Err(format!("mf: failed: {}", failures.join(", ")));
+    }
+    Ok(())
+}
+
+/// TFM check against the reference: same checksum and design size, and the
+/// whole file after the header byte-identical. Header bytes 9.. (coding
+/// scheme, family) may be missing: METAFONT's plain.mf writes them at the
+/// end of the job, MetaPost's mfplain.mp does not.
+fn compare_tfm(ours: &[u8], reference: &[u8]) -> R<String> {
+    fn parts(b: &[u8]) -> R<(usize, &[u8], &[u8])> {
+        if b.len() < 32 {
+            return Err("TFM too short".into());
+        }
+        let lh = u16::from_be_bytes([b[2], b[3]]) as usize;
+        let body_at = 24 + 4 * lh;
+        if lh < 2 || b.len() < body_at {
+            return Err("bad TFM header".into());
+        }
+        Ok((lh, &b[24..32], &b[body_at..]))
+    }
+    let (lh_a, head_a, body_a) = parts(ours)?;
+    let (lh_b, head_b, body_b) = parts(reference)?;
+    if head_a != head_b {
+        return Err("checksum or design size differs".into());
+    }
+    if ours[4..24] != reference[4..24] {
+        return Err("character ranges or table sizes differ".into());
+    }
+    if body_a != body_b {
+        return Err("metrics, lig/kern or parameters differ".into());
+    }
+    Ok(if ours == reference {
+        "byte for byte".into()
+    } else {
+        format!("except header length ({lh_a} vs {lh_b} words: coding scheme/family not written)")
+    })
+}
+
 // ---- fetch-testdata ---------------------------------------------------------
 
 fn fetch_testdata(rev: Option<&str>) -> R {
@@ -707,6 +834,33 @@ fn fetch_testdata(rev: Option<&str>) -> R {
             }
         }
     }
+    // T3: METAFONT sources run through mfplain.mp, and Knuth's TFM files as
+    // the reference (logo10 = METAFONT logo font, cmr10 = Computer Modern).
+    let fonts = "Master/texmf-dist/fonts";
+    let mf_files: &[(&str, &[&str])] = &[
+        ("source/public/knuth-lib", &["logo.mf", "logo10.mf"]),
+        (
+            "source/public/cm",
+            &[
+                "cmr10.mf", "cmbase.mf", "roman.mf", "romanu.mf", "romanl.mf", "greeku.mf", "romand.mf",
+                "romanp.mf", "romspl.mf", "romspu.mf", "punct.mf", "accent.mf", "romlig.mf", "comlig.mf",
+                "romsub.mf",
+            ],
+        ),
+        ("tfm/public/knuth-lib", &["logo10.tfm"]),
+        ("tfm/public/cm", &["cmr10.tfm"]),
+    ];
+    let mf = dest.join("mf");
+    if mf.exists() {
+        fs::remove_dir_all(&mf).map_err(|e| e.to_string())?;
+    }
+    fs::create_dir_all(&mf).map_err(|e| e.to_string())?;
+    for (dir, files) in mf_files {
+        for f in *files {
+            export(&format!("{base}/{fonts}/{dir}/{f}"), &mf.join(f))?;
+        }
+    }
+
     fs::write(dest.join("REVISION"), format!("source: {base}\nrevision: {rev}\n")).map_err(|e| e.to_string())?;
     println!("test/ref at r{rev}");
     Ok(())
@@ -721,18 +875,19 @@ fn check_all() -> R {
     run_samples(&opts_for(os_name(), "run"))?;
     trap(&opts_for(os_name(), "trap"))?;
     manual(&opts_for(os_name(), "manual"), false)?;
+    mf(&opts_for(os_name(), "mf"), false)?;
     if !cfg!(windows) {
         println!("Windows exe not run here: run `cargo xtask check-all` on Windows to check both.");
         return Ok(());
     }
     println!("--- Linux binary (WSL)");
-    wsl("cargo xtask test --out build/check/linux/run && cargo xtask trap --out build/check/linux/trap          && cargo xtask manual --out build/check/linux/manual")?;
+    wsl("cargo xtask test --out build/check/linux/run && cargo xtask trap --out build/check/linux/trap          && cargo xtask manual --out build/check/linux/manual && cargo xtask mf --out build/check/linux/mf")?;
     // Samples run with SOURCE_DATE_EPOCH: whole bytes must match. Trap runs
     // use the clock: compare after masking dates and the banner only.
     println!("--- Linux vs Windows outputs");
     let mut differ = 0;
     let trap_all: Vec<&str> = TRAP_FILES.iter().copied().chain(["mtrap.fot", "mptrapin.fot"]).collect();
-    for (what, files) in [("run", SAMPLE_OUTPUTS), ("trap", trap_all.as_slice()), ("manual", &["manifest.txt"])] {
+    for (what, files) in [("run", SAMPLE_OUTPUTS), ("trap", trap_all.as_slice()), ("manual", &["manifest.txt"]), ("mf", &["manifest.txt", "logo10.tfm", "cmr10.tfm"])] {
         for f in files {
             let l = fs::read(check.join("linux").join(what).join(f));
             let w = fs::read(check.join("windows").join(what).join(f));

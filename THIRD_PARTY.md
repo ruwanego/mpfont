@@ -19,3 +19,8 @@ Test data in `test/ref/` comes from TeX Live SVN (revision in
 manual and tutorial sources and the macro packages in `metapost/base`. All
 are public domain according to their headers or README; the manual's README
 asks that John Hobby stay credited as author of the manual and mpgraph.
+
+`test/ref/mf/` holds Donald E. Knuth's METAFONT sources of the logo and
+Computer Modern fonts and their TFM files (TeX Live `fonts/source/public`,
+`fonts/tfm/public`), unmodified. Knuth's terms: they may be used and
+distributed freely, but changed versions must not keep the same file names.
