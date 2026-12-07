@@ -13,3 +13,9 @@
 `vendor/mplib/` is only changed by `scripts/sync-mplib.sh` (locally or via the
 `Sync mplib from TeX Live SVN` workflow). Do not edit it by hand; adapt through
 shims, stubs and CWEB change files outside `vendor/`.
+
+Test data in `test/ref/` comes from TeX Live SVN (revision in
+`test/ref/REVISION`): the MetaPost trap test (`triptrap/`), the MetaPost
+manual and tutorial sources and the macro packages in `metapost/base`. All
+are public domain according to their headers or README; the manual's README
+asks that John Hobby stay credited as author of the manual and mpgraph.

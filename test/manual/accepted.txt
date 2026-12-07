@@ -1,0 +1,96 @@
+manual/mpman exit=2 errors=2 outputs=50
+  mpman-1.mps 9c51b2010fddf1e4
+  mpman-104.mps 438a65dfc6784432
+  mpman-109.mps c01a54a5caeb0eae
+  mpman-110.mps 9438291d2b4fa3d9
+  mpman-111.mps bf59838a145dbdf9
+  mpman-123.mps f1f5ef0b2e90ee93
+  mpman-13.mps dd77ffb34a3e61a4
+  mpman-14.mps 5dd76ea17fcafdf1
+  mpman-17.mps b86da98b0d85fc01
+  mpman-18.mps 11039a2d6a61a591
+  mpman-19.mps 33465cd9369cc5de
+  mpman-2.mps 684b79cee611f48c
+  mpman-20.mps 2c976b9d9400c54b
+  mpman-204.mps 432d4b7c4d64c983
+  mpman-209.mps e3738d65de5a92e0
+  mpman-21.mps ed20844735cfe9eb
+  mpman-210.mps 8ec706fc9a5ad6f6
+  mpman-211.mps bed614da8f6a2ea1
+  mpman-22.mps 781202f09a640ffc
+  mpman-223.mps 59c4d0d2125c95d9
+  mpman-24.mps e191f7e553aa2cfe
+  mpman-25.mps 2182e04fd4fa5083
+  mpman-26.mps 1d60da2f3a622f1d
+  mpman-261.mps ba17da8d6952df6e
+  mpman-28.mps be214011e9a5bd9c
+  mpman-29.mps 930fd5bab5309114
+  mpman-3.mps 268f51f62abfadac
+  mpman-30.mps 0668997d55506cf3
+  mpman-31.mps 59090c72472fb40f
+  mpman-310.mps 8fa2471b5bf2555c
+  mpman-311.mps 3a7e20880b79e2ed
+  mpman-32.mps 9b748a67bb3b9c5e
+  mpman-33.mps 56efe26547004343
+  mpman-34.mps faea916bbf592259
+  mpman-35.mps af677d3bb80e9fd3
+  mpman-36.mps fffe5153e85b9061
+  mpman-37.mps 21ca51542f0541d4
+  mpman-38.mps 67aabcb6851c9a74
+  mpman-40.mps 0f28cfab18e0bffb
+  mpman-411.mps 4becb65eb2d6d6aa
+  mpman-42.mps c4bebf5a1fde82db
+  mpman-45.mps db7d87cc6140e095
+  mpman-5.mps c375ea02eb7026ed
+  mpman-55.mps f9bb430508ef77ac
+  mpman-56.mps e79580b35c002791
+  mpman-6.mps 8b7b4d3342f85996
+  mpman-60.mps 41e0494cb44eefee
+  mpman-61.mps 169fd40a58be8547
+  mpman-7.mps 23cec669d6c283fe
+  mpman-8.mps 1d25f7cafce6246d
+manual/mpman-charts exit=0 errors=0 outputs=2
+  mpman-charts-1.mps 7a5698783a6f4625
+  mpman-charts-2.mps 60fd1208f73454b1
+manual/mpboxes exit=0 errors=0 outputs=5
+  mpboxes-48.mps fb1113cc85c5084a
+  mpboxes-49.mps d1d9cccf52e8e0ba
+  mpboxes-50.mps 345732b18fa64391
+  mpboxes-51.mps 3d83caebb93c7925
+  mpboxes-52.mps a55dd4f9a57e503c
+manual/mpgraph exit=2 errors=484 outputs=11
+  mpgraph-1.mps ceba5bec1b71862a
+  mpgraph-10.mps e79580b35c002791
+  mpgraph-11.mps e79580b35c002791
+  mpgraph-2.mps 62cb7c4b4c3095f4
+  mpgraph-3.mps d58a53becf707437
+  mpgraph-4.mps 89406ba5766bc665
+  mpgraph-5.mps c3b05a1d72a38a9f
+  mpgraph-6.mps 61220cda79819fd2
+  mpgraph-7.mps c65b2b312cbcae9b
+  mpgraph-8.mps 459ba5da4a354cdc
+  mpgraph-9.mps ac6ff1d1c565eb35
+manual/figs exit=0 errors=0 outputs=1
+  figs.1 8e98d8a452cc82aa
+manual/grdemo exit=0 errors=0 outputs=1
+  grdemo.1 d1236c0e8114e200
+tutorial/annulus exit=0 errors=0 outputs=3
+  annulus-1.mps 192ff188179c1340
+  annulus-2.mps c416ab782ac5951e
+  annulus-3.mps 29651dc68c843f3c
+tutorial/circles exit=0 errors=0 outputs=1
+  circles.mps 81c4d19a30a5f3d8
+tutorial/data exit=2 errors=28 outputs=1
+  data.mps 9bfbebe634b48178
+tutorial/draw exit=0 errors=0 outputs=2
+  draw-1.mps a3feabc0435537a8
+  draw-2.mps c6c38f83ed421146
+tutorial/fill exit=0 errors=0 outputs=1
+  fill.mps 95ef6e9f1e89b9e8
+tutorial/label exit=0 errors=0 outputs=2
+  label-1.mps e0b065ec31ee087f
+  label-2.mps 8827f98591503491
+tutorial/parabola exit=0 errors=0 outputs=1
+  parabola.mps be8d7cc32d6de06f
+tutorial/paperclip exit=0 errors=0 outputs=1
+  paperclip.mps 93045cd47f2777b2

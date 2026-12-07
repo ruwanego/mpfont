@@ -10,6 +10,7 @@
  */
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "mpconfig.h"
 #include <w2c/config.h>
@@ -63,6 +64,19 @@ static void *mpf_open_file(MP mp, const char *name, const char *mode,
   return f;
 }
 
+/* btex..etex: mpfont has no TeX, so it never makes an MPX file. Like mpost,
+   it uses an existing one when it is newer than the source (mpxout.w
+   mpx_newer, seconds resolution); otherwise MetaPost reports "Unable to read
+   mpx file". Returns 1 if the MPX file can be used. */
+static int mpf_run_make_mpx(MP mp, char *origname, char *mtxname) {
+  struct stat src, mpx;
+  if (stat(mtxname, &mpx) != 0) return 0;
+  char *path = mpf_find_file(mp, origname, "r", mp_filetype_program);
+  int ok = path == NULL || stat(path, &src) != 0 || src.st_mtime < mpx.st_mtime;
+  free(path);
+  return ok;
+}
+
 /* ---- options ------------------------------------------------------------- */
 
 typedef struct {
@@ -84,6 +98,7 @@ void *mpf_opts_new(void) {
   o->opt->userdata = o->u;
   o->opt->find_file = mpf_find_file;
   o->opt->open_file = mpf_open_file;
+  o->opt->run_make_mpx = mpf_run_make_mpx;
   o->opt->math_mode = mp_math_scaled_mode; /* MetaPost's default */
   return o;
 }

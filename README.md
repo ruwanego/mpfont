@@ -45,6 +45,7 @@ Project tasks are Rust (`xtask/`), so they run the same on Linux and Windows:
 cargo xtask dist        # Linux + Windows binaries into build/dist/
 cargo xtask test        # `mpfont run` samples
 cargo xtask trap        # T1: MetaPost trap test (test/trap/README.md)
+cargo xtask manual      # T2: manual + tutorial figures (test/manual/README.md)
 cargo xtask check-all   # all of the above; on Windows also the Linux build
                         # in WSL and a Linux-vs-Windows output compare
 cargo xtask fetch-testdata [REV]   # refresh test/ref from TeX Live SVN

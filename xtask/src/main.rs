@@ -20,6 +20,10 @@ commands:
   trap   [--bin P | --mpost P] [--out DIR] [--against accepted|expected|DIR] [-- ARGS]
                        T1 MetaPost trap test; fails if any output differs from the baseline
                        (default baseline: test/trap/accepted). ARGS go to the program.
+  manual [--bin P | --mpost P] [--out DIR] [--against DIR|FILE] [--update] [-- ARGS]
+                       T2: MetaPost manual + tutorial figures (btex labels = empty
+                       stub pictures); compares exit codes, error counts and
+                       output hashes with test/manual/accepted.txt (--update rewrites it)
   fetch-testdata [REV] export reference test data from TeX Live SVN into test/ref/
   check-all            dist, then test + trap with every binary this OS can run;
                        on Windows also the Linux binary (in WSL) and a byte-compare
@@ -39,6 +43,11 @@ fn main() -> ExitCode {
         Some("dist") => dist(),
         Some("test") => parse_opts(rest).and_then(|o| run_samples(&o)),
         Some("trap") => parse_opts(rest).and_then(|o| trap(&o)),
+        Some("manual") => {
+            let update = rest.iter().any(|a| a == "--update");
+            let rest: Vec<String> = rest.iter().filter(|a| *a != "--update").cloned().collect();
+            parse_opts(&rest).and_then(|o| manual(&o, update))
+        }
         Some("fetch-testdata") => fetch_testdata(rest.first().map(String::as_str)),
         Some("check-all") => check_all(),
         _ => {
@@ -444,6 +453,205 @@ fn diff(a: &[String], b: &[String]) -> Vec<String> {
     out
 }
 
+// ---- manual: T2 -------------------------------------------------------------
+
+/// Figure files of the MetaPost manual and tutorial (test/ref/{manual,tutorial}).
+/// charts.mp is only input by mpman-charts.mp.
+const MANUAL_JOBS: &[(&str, &str)] = &[
+    ("manual", "mpman"),
+    ("manual", "mpman-charts"),
+    ("manual", "mpboxes"),
+    ("manual", "mpgraph"),
+    ("manual", "figs"),
+    ("manual", "grdemo"),
+    ("tutorial", "annulus"),
+    ("tutorial", "circles"),
+    ("tutorial", "data"),
+    ("tutorial", "draw"),
+    ("tutorial", "fill"),
+    ("tutorial", "label"),
+    ("tutorial", "parabola"),
+    ("tutorial", "paperclip"),
+];
+
+/// Macro packages from test/ref/base copied next to the jobs, so mpfont and
+/// a reference mpost read the same versions (not the preload files).
+const MANUAL_MACROS: &[&str] = &[
+    "boxes.mp", "rboxes.mp", "graph.mp", "sarith.mp", "marith.mp", "string.mp", "format.mp",
+    "texnum.mp", "troffnum.mp", "TEX.mp",
+];
+
+fn manual(o: &Opts, update: bool) -> R {
+    let prog = Program::from_opts(o)?;
+    let refdir = root().join("test/ref");
+    let work = o.out.clone().unwrap_or_else(|| root().join("build/xtask").join(format!("manual-{}", os_name())));
+    fresh_dir(&work)?;
+    for dir in ["manual", "tutorial"] {
+        let to = work.join(dir);
+        fs::create_dir_all(&to).map_err(|e| e.to_string())?;
+        for entry in fs::read_dir(refdir.join(dir)).map_err(|e| e.to_string())? {
+            let path = entry.map_err(|e| e.to_string())?.path();
+            if path.is_file() {
+                copy(&path, &to.join(path.file_name().unwrap()))?;
+            }
+        }
+        for m in MANUAL_MACROS {
+            copy(&refdir.join("base").join(m), &to.join(m))?;
+        }
+        write_stub_mpx(&to)?;
+    }
+
+    let mut manifest = String::new();
+    for (dir, job) in MANUAL_JOBS {
+        let jobdir = work.join(dir);
+        let before = list_files(&jobdir)?;
+        let log = jobdir.join(format!("{job}.fot"));
+        let rc = prog.run(
+            &["--interaction=nonstopmode", job],
+            &jobdir,
+            Stdio::null(),
+            Some(&log),
+            &[("SOURCE_DATE_EPOCH", "1700000000")],
+        )?;
+        let fot = String::from_utf8_lossy(&fs::read(&log).unwrap_or_default()).into_owned();
+        let errors = fot.lines().filter(|l| l.starts_with('!')).count();
+        let mut outputs: Vec<String> = list_files(&jobdir)?
+            .into_iter()
+            .filter(|f| !before.contains(f) && !f.ends_with(".log") && !f.ends_with(".fot"))
+            .collect();
+        outputs.sort_by_key(|f| natural_key(f));
+        manifest.push_str(&format!("{dir}/{job} exit={rc} errors={errors} outputs={}\n", outputs.len()));
+        for f in &outputs {
+            let bytes = fs::read(jobdir.join(f)).map_err(|e| e.to_string())?;
+            manifest.push_str(&format!("  {f} {:016x}\n", fnv1a(&normalize_output(&bytes))));
+        }
+        println!("{dir}/{job}: exit {rc}, {errors} errors, {} outputs", outputs.len());
+    }
+    fs::write(work.join("manifest.txt"), &manifest).map_err(|e| e.to_string())?;
+
+    let accepted = root().join("test/manual/accepted.txt");
+    if update {
+        fs::create_dir_all(accepted.parent().unwrap()).map_err(|e| e.to_string())?;
+        fs::write(&accepted, &manifest).map_err(|e| e.to_string())?;
+        println!("wrote {}", accepted.display());
+        return Ok(());
+    }
+    let (against, label) = match o.against.as_deref() {
+        None | Some("accepted") => (accepted, "test/manual/accepted.txt".to_string()),
+        Some(p) => {
+            let p = absolute(Path::new(p));
+            (if p.is_dir() { p.join("manifest.txt") } else { p }, p_label(o))
+        }
+    };
+    let theirs = fs::read_to_string(&against).map_err(|e| format!("{}: {e}", against.display()))?;
+    let a: Vec<String> = theirs.lines().map(String::from).collect();
+    let b: Vec<String> = manifest.lines().map(String::from).collect();
+    let changes = diff(&a, &b);
+    for c in &changes {
+        println!("{c}");
+    }
+    println!("manifest: {} changed lines vs {label}  ({})", changes.len(), work.display());
+    if !changes.is_empty() {
+        return Err(format!("manual: {} changed lines vs {label}", changes.len()));
+    }
+    Ok(())
+}
+
+fn p_label(o: &Opts) -> String {
+    o.against.clone().unwrap_or_default()
+}
+
+/// Writes NAME.mpx for every NAME.mp in `dir` that has btex blocks: one empty
+/// picture per btex (the format DVItoMP writes), dated after the sources so
+/// both mpfont and mpost use it instead of running TeX.
+fn write_stub_mpx(dir: &Path) -> R {
+    for f in list_files(dir)? {
+        let Some(stem) = f.strip_suffix(".mp") else { continue };
+        let text = String::from_utf8_lossy(&fs::read(dir.join(&f)).map_err(|e| e.to_string())?).into_owned();
+        let n = count_btex(&text);
+        if n == 0 {
+            continue;
+        }
+        let mut mpx = String::from("% mpfont test stub: one empty picture per btex\n");
+        for _ in 0..n {
+            mpx.push_str("begingroup save _p; picture _p; _p=nullpicture;\n_p endgroup\nmpxbreak\n");
+        }
+        let path = dir.join(format!("{stem}.mpx"));
+        fs::write(&path, mpx).map_err(|e| e.to_string())?;
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|h| h.set_modified(SystemTime::now() + Duration::from_secs(5)))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(())
+}
+
+/// Counts `btex` tokens the way MetaPost's scanner meets them: not in
+/// comments or strings, not part of a longer name.
+fn count_btex(text: &str) -> usize {
+    let mut n = 0;
+    for line in text.lines() {
+        let b = line.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            match b[i] {
+                b'%' => break,
+                b'"' => {
+                    i += 1;
+                    while i < b.len() && b[i] != b'"' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                c if c.is_ascii_alphabetic() || c == b'_' => {
+                    let start = i;
+                    while i < b.len() && (b[i].is_ascii_alphabetic() || b[i] == b'_') {
+                        i += 1;
+                    }
+                    if &line[start..i] == "btex" {
+                        n += 1;
+                    }
+                }
+                _ => i += 1,
+            }
+        }
+    }
+    n
+}
+
+fn list_files(dir: &Path) -> R<Vec<String>> {
+    let mut v = Vec::new();
+    for e in fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))? {
+        let e = e.map_err(|e| e.to_string())?;
+        if e.path().is_file() {
+            v.push(e.file_name().to_string_lossy().into_owned());
+        }
+    }
+    Ok(v)
+}
+
+/// "mpman.10" sorts after "mpman.9".
+fn natural_key(s: &str) -> (String, u64, String) {
+    let digits_at = s.rfind(|c: char| !c.is_ascii_digit()).map_or(0, |p| p + 1);
+    let num = s[digits_at..].parse().unwrap_or(0);
+    (s[..digits_at].to_string(), num, s.to_string())
+}
+
+/// Output text without lines that name the program or the date.
+fn normalize_output(bytes: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(bytes).replace('\r', "");
+    text.split('\n')
+        .filter(|l| !l.starts_with("%%Creator:") && !l.starts_with("%%CreationDate:") && !l.contains("Created by MetaPost"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .into_bytes()
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ *b as u64).wrapping_mul(0x100000001b3))
+}
+
 // ---- fetch-testdata ---------------------------------------------------------
 
 fn fetch_testdata(rev: Option<&str>) -> R {
@@ -464,10 +672,40 @@ fn fetch_testdata(rev: Option<&str>) -> R {
         "mtrap.mp", "mtrap.log", "mtrap.0", "mtrap.1", "writeo", "writeo.2", "trap.mp", "trap.mpx",
         "trapf.pl", "mptrap1.in", "mptrapin.log", "mptrap.diffs", "mptrap.readme",
     ];
+    // T2: MetaPost manual and tutorial figure sources, plus the standard
+    // macro packages they input (boxes, graph, ...). Whole directories.
+    let doc = "Master/texmf-dist/doc/metapost/base";
+    let dirs = [
+        (format!("{doc}/source-manual"), "manual"),
+        (format!("{doc}/source-tutorial"), "tutorial"),
+        ("Master/texmf-dist/metapost/base".to_string(), "base"),
+    ];
+    let export = |url: &str, to: &Path| {
+        run_tool(Command::new(&svn).args(["export", "-q", "--force", "-r", &rev, url]).arg(to))
+    };
     fs::create_dir_all(dest.join("trap")).map_err(|e| e.to_string())?;
     for f in trap {
-        let url = format!("{base}/Build/source/texk/web2c/triptrap/{f}");
-        run_tool(Command::new(&svn).args(["export", "-q", "--force", "-r", &rev, &url]).arg(dest.join("trap").join(f)))?;
+        export(&format!("{base}/Build/source/texk/web2c/triptrap/{f}"), &dest.join("trap").join(f))?;
+    }
+    for (path, name) in &dirs {
+        let to = dest.join(name);
+        if to.exists() {
+            fs::remove_dir_all(&to).map_err(|e| e.to_string())?; // drop files removed upstream
+        }
+        export(&format!("{base}/{path}"), &to)?;
+        // Keep what the tests read (+ README/Makefile for license and
+        // context); the .tex/.pdf/.png documentation is not needed.
+        // In base, only the packages the tests use (all "Public domain").
+        for f in list_files(&to)? {
+            let keep = if *name == "base" {
+                MANUAL_MACROS.contains(&f.as_str()) || f == "mfplain.mp" || f == "plain.mp" || f == "mpost.mp"
+            } else {
+                f.ends_with(".mp") || f.ends_with(".d") || f == "README" || f == "Makefile"
+            };
+            if !keep {
+                fs::remove_file(to.join(&f)).map_err(|e| e.to_string())?;
+            }
+        }
     }
     fs::write(dest.join("REVISION"), format!("source: {base}\nrevision: {rev}\n")).map_err(|e| e.to_string())?;
     println!("test/ref at r{rev}");
@@ -482,18 +720,19 @@ fn check_all() -> R {
     let opts_for = |os: &str, what: &str| Opts { out: Some(check.join(os).join(what)), ..Opts::default() };
     run_samples(&opts_for(os_name(), "run"))?;
     trap(&opts_for(os_name(), "trap"))?;
+    manual(&opts_for(os_name(), "manual"), false)?;
     if !cfg!(windows) {
         println!("Windows exe not run here: run `cargo xtask check-all` on Windows to check both.");
         return Ok(());
     }
     println!("--- Linux binary (WSL)");
-    wsl("cargo xtask test --out build/check/linux/run && cargo xtask trap --out build/check/linux/trap")?;
+    wsl("cargo xtask test --out build/check/linux/run && cargo xtask trap --out build/check/linux/trap          && cargo xtask manual --out build/check/linux/manual")?;
     // Samples run with SOURCE_DATE_EPOCH: whole bytes must match. Trap runs
     // use the clock: compare after masking dates and the banner only.
     println!("--- Linux vs Windows outputs");
     let mut differ = 0;
     let trap_all: Vec<&str> = TRAP_FILES.iter().copied().chain(["mtrap.fot", "mptrapin.fot"]).collect();
-    for (what, files) in [("run", SAMPLE_OUTPUTS), ("trap", trap_all.as_slice())] {
+    for (what, files) in [("run", SAMPLE_OUTPUTS), ("trap", trap_all.as_slice()), ("manual", &["manifest.txt"])] {
         for f in files {
             let l = fs::read(check.join("linux").join(what).join(f));
             let w = fs::read(check.join("windows").join(what).join(f));
