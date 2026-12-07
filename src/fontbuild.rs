@@ -17,6 +17,8 @@ pub struct RunOptions {
     pub numbersystem: String,
     pub include: Vec<PathBuf>,
     pub sets: Vec<(String, String, bool)>,
+    /// Added to every glyph's coordinates after conversion (`--shift`).
+    pub shift: (f64, f64),
 }
 
 pub struct BuildOptions {
@@ -83,7 +85,8 @@ pub fn collect(inputs: &[PathBuf], run: &RunOptions) -> Result<Collected, String
                 continue;
             }
             origin.insert(name.clone(), file.clone());
-            let data = ufo::glyph_data(fig);
+            let mut data = ufo::glyph_data(fig);
+            data.translate(run.shift.0, run.shift.1);
             for w in &data.warnings {
                 out.warnings.push(problem(format!("{name}: {w}")));
             }
@@ -195,11 +198,16 @@ fn run_file(file: &Path, opts: &RunOptions, embedded: &Path) -> Result<(Vec<Figu
     if mp.status() > mp::WARNING_ISSUED {
         return Err(format!("MetaPost preload {:?} failed:\n{}", opts.mem, mp.term_out()));
     }
+    // The first execute starts the job, which sets the `jobname` internal
+    // from job_name; -s values go in after that, so `-s jobname=...` holds
+    // (Nupuram selects its master with it), as with mpost.
+    mp.execute("%");
+    let mut transcript = mp.term_out();
     for (name, value, is_string) in &opts.sets {
         mp.set_internal(name, value, *is_string)?;
     }
     let history = mp.execute(&format!("input \"{path}\";"));
-    let transcript = mp.term_out();
+    transcript.push_str(&mp.term_out());
     let figures = mp.take_figures();
     mp.finish();
     let errors = (history > mp::WARNING_ISSUED).then(|| transcript.trim_end().to_string());
@@ -235,4 +243,29 @@ fn special_value(fig: &Figure, prefix: &str) -> Option<String> {
         Object::Special(s) => s.strip_prefix(prefix).map(|v| v.trim().to_string()),
         _ => None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sets_apply_after_job_start() {
+        let dir = std::env::temp_dir().join(format!("mpfont-test-sets-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("x.mp");
+        std::fs::write(&file, "beginfig(1); fill unitsquare scaled 10; special \"glyph:\" & jobname; endfig;
+").unwrap();
+        let run = RunOptions {
+            mem: "plain".into(),
+            numbersystem: "scaled".into(),
+            include: vec![],
+            sets: vec![("jobname".into(), "config/Bold.mp".into(), true)],
+            shift: (0.0, 0.0),
+        };
+        let c = collect(&[file], &run).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(c.errors.is_empty(), "{}", c.errors.iter().map(|e| e.message.as_str()).collect::<String>());
+        assert_eq!(c.glyphs[0].name, "config/Bold.mp");
+    }
 }

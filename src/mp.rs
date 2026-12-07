@@ -144,6 +144,9 @@ impl Mp {
 
     /// Library mode: run MetaPost source text; returns the history.
     pub fn execute(&mut self, src: &str) -> i32 {
+        // mplib takes a zero-length string as end of input before the first
+        // line and crashes; an empty comment line does nothing instead.
+        let src = if src.is_empty() { "%" } else { src };
         unsafe { ffi::mpf_execute(self.raw, src.as_ptr().cast(), src.len()) }
     }
 

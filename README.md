@@ -30,8 +30,13 @@ instance with `plain` preloaded. Each `beginfig … endfig` becomes one glyph.
 | Unicode | `special "unicode:0D15[,…]"` (hex); else from the name: one-character names (`a`, `ക`), `uniXXXX`, `uXXXXX`. Names with a `.suffix` (alternates) get none |
 | contours | every `fill` path, cubic Béziers as they are. A segment whose control points lie on its chord (`--`, scaled squares) becomes a line |
 | anchors | `label("name", z)`: the label text is the anchor name, placed where MetaPost's SVG output puts the text, as in Nupuram's `def anchor = label enddef` |
-| advance width | `charwd`; if it is 0, the right edge of the picture's bounds (`setbounds`) |
+| advance width | `charwd`. If it is 0, the picture's bounds (`setbounds`) are the glyph box, as in MetaPost's SVG output: the outline moves so the bounds start at x = 0, and the width is the bounds' width |
+| position | `--shift DX,DY` moves every glyph after conversion, e.g. `--shift 0,-200` when the sources draw the baseline at y = 200 |
 | fontinfo | `--family`, `--style`, `--upm` |
+
+`-s NAME=VALUE` sets MetaPost internals after the job starts, as mpost
+does, so `-s 'jobname="config/Bold.mp"'` works for sources that pick a
+master by `jobname`.
 
 `draw` strokes are previews and are left out. `filldraw` pens, clips and open
 fill paths give warnings. MetaPost errors print the transcript and make the
@@ -42,16 +47,35 @@ of the inputs.
 
 ### `mpfont preview`
 
-Runs the glyph files exactly as `build` does and draws each glyph as it would
-go into the UFO: outline, curve and line points, handles, anchors, advance
-width and baseline. It also shows the `draw` strokes (dashed; they are not
-exported), warnings, and MetaPost errors with their transcript.
+Runs the glyph files exactly as `build` does (same options) and shows the
+glyphs as they would go into the UFO, in one self-contained HTML page:
 
-- `mpfont preview glyphs/ -o preview.html` writes the page once.
+- a text proof: type text, glyphs are picked by name (longest first, so
+  conjuncts named by their characters work) and Unicode value. No OpenType
+  shaping or kerning;
+- a grid of all glyphs at one scale, with search (name, character,
+  `U+0D15`, file) and filters (with/without Unicode, anchors, problems,
+  changed in the last build);
+- a detail view: outline, curve/line/off-curve points, handles, start
+  points, anchors, `draw` strokes (dashed, not exported), guides, side
+  bearings and bounds; scroll to zoom, drag to pan, ← → to step;
+- MetaPost errors with their transcript, and warnings, linked to the glyph.
+
+Options:
+
+- `-o preview.html` writes the page once (the default).
 - `--watch` rebuilds when a glyph file (or a `.mp` file in an `-I` directory)
   changes, is added or removed, and serves the page on `127.0.0.1` (`--port`,
-  default 8090). The open page reloads itself and keeps its scroll position.
-- `--guide 500 --guide 700` adds horizontal guide lines (x-height, cap height).
+  default 8090). The open page loads the new data in place and keeps the
+  selection, search, zoom and scroll position.
+- `--guide 500 --guide -200` adds horizontal guide lines (x-height, descender).
+
+Example, [Nupuram](https://gitlab.com/smc/fonts/Nupuram) Regular master
+(481 glyphs, about 8 s), from its `sources` directory:
+
+```sh
+mpfont preview --watch -I . -s 'jobname="config/Regular.mp"' --shift 0,-200   --guide 533.33 --guide 600 --guide 800 --guide -200 glyphs
+```
 
 ## Planned features (v1)
 

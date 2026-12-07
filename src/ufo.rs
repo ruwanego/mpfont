@@ -4,7 +4,9 @@
 //! - contours: every `fill` path; strokes are previews and are left out
 //! - anchors: `label` text objects (Nupuram: `def anchor = label enddef`),
 //!   placed where svgout puts the text (tx, ty)
-//! - advance width: charwd, or the right edge of the bounds when charwd = 0
+//! - advance width: charwd; when charwd = 0 the glyph box is the picture's
+//!   bounds (setbounds), as in MetaPost's SVG output: the outline is moved so
+//!   the bounds start at x = 0, and the width is the bounds' width
 //! - straight segments: controls on the chord (see is_curved)
 
 use crate::figure::{Figure, Knot, Object, Path};
@@ -63,6 +65,33 @@ pub struct GlyphData {
     pub warnings: Vec<String>,
 }
 
+impl GlyphData {
+    /// Moves outlines, anchors and strokes (not the advance width).
+    pub fn translate(&mut self, dx: f64, dy: f64) {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        for c in &mut self.contours {
+            for p in &mut c.points {
+                p.x += dx;
+                p.y += dy;
+            }
+        }
+        for a in &mut self.anchors {
+            a.x += dx;
+            a.y += dy;
+        }
+        for s in &mut self.strokes {
+            for k in &mut s.knots {
+                k.x += dx;
+                k.y += dy;
+                k.left = (k.left.0 + dx, k.left.1 + dy);
+                k.right = (k.right.0 + dx, k.right.1 + dy);
+            }
+        }
+    }
+}
+
 pub fn glyph_data(fig: &Figure) -> GlyphData {
     let mut contours = Vec::new();
     let mut anchors = Vec::new();
@@ -93,8 +122,14 @@ pub fn glyph_data(fig: &Figure) -> GlyphData {
     if clips > 0 {
         warnings.push(format!("{clips} clip(s) ignored: outlines are written unclipped"));
     }
-    let width = if fig.metrics[0] != 0.0 { fig.metrics[0] } else { fig.bbox[2] };
-    GlyphData { width, contours, anchors, strokes, warnings }
+    let (width, dx) = if fig.metrics[0] != 0.0 {
+        (fig.metrics[0], 0.0)
+    } else {
+        (fig.bbox[2] - fig.bbox[0], -fig.bbox[0])
+    };
+    let mut data = GlyphData { width, contours, anchors, strokes, warnings };
+    data.translate(dx, 0.0);
+    data
 }
 
 /// Unicode code points for a glyph name (Nupuram's rule plus uniXXXX/uXXXXX):
@@ -148,6 +183,32 @@ mod tests {
         let a = k(0.0, 0.0, (0.0, 0.0), (20.0, 0.0));
         let b = k(10.0, 0.0, (5.0, 0.0), (10.0, 0.0));
         assert!(is_curved(&a, &b));
+    }
+
+    #[test]
+    fn width_from_bounds_or_charwd() {
+        use crate::figure::{Figure, Object};
+        let sq = |x0: f64| Path {
+            knots: [(x0, 0.0), (x0 + 100.0, 0.0), (x0 + 100.0, 100.0), (x0, 100.0)]
+                .iter()
+                .map(|&(x, y)| k(x, y, (x, y), (x, y)))
+                .collect(),
+            closed: true,
+        };
+        let fig = |charwd: f64| Figure {
+            charcode: 0,
+            bbox: [40.0, 0.0, 240.0, 1000.0],
+            metrics: [charwd, 0.0, 0.0, 0.0],
+            objects: vec![Object::Fill { path: sq(80.0), pen: false, pre: None, post: None }],
+        };
+        // charwd = 0: the bounds are the glyph box, as in MetaPost's SVG output
+        let d = glyph_data(&fig(0.0));
+        assert_eq!(d.width, 200.0);
+        assert_eq!(d.contours[0].points.iter().map(|p| p.x).fold(f64::MAX, f64::min), 40.0);
+        // charwd set: origin kept
+        let d = glyph_data(&fig(300.0));
+        assert_eq!(d.width, 300.0);
+        assert_eq!(d.contours[0].points.iter().map(|p| p.x).fold(f64::MAX, f64::min), 80.0);
     }
 
     #[test]

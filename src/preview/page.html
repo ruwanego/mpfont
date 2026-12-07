@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mpfont preview</title>
+<style>{{CSS}}</style>
+</head>
+<body>
+<header class="top">
+  <div class="title">
+    <h1>mpfont preview</h1>
+    <span id="src" class="src"></span>
+    <span id="live" class="live" hidden></span>
+  </div>
+  <div id="stats" class="stats"></div>
+</header>
+
+<div id="problems"></div>
+
+<section class="proof" aria-label="Text proof">
+  <div class="bar">
+    <input id="text" class="text" spellcheck="false" autocomplete="off" aria-label="Proof text">
+    <label class="ctl">Size <input id="tsize" type="range" min="24" max="320" step="4"></label>
+  </div>
+  <div id="line" class="line"></div>
+  <p class="note">Glyphs are picked by name (longest first) and Unicode value. No OpenType shaping, reordering or kerning. Click a glyph to inspect it.</p>
+</section>
+
+<div class="tools">
+  <input id="q" type="search" placeholder="Search: name, character, U+0D15, file   ( / )" aria-label="Search glyphs">
+  <select id="filter" aria-label="Filter glyphs">
+    <option value="all">All glyphs</option>
+    <option value="encoded">With Unicode</option>
+    <option value="unencoded">Without Unicode</option>
+    <option value="anchors">With anchors</option>
+    <option value="problems">With errors or warnings</option>
+    <option value="changed">Changed in last build</option>
+  </select>
+  <label class="ctl">Tiles <input id="gsize" type="range" min="64" max="260" step="4"></label>
+  <span id="count" class="count"></span>
+</div>
+
+<main class="main">
+  <div id="grid" class="grid"></div>
+  <aside id="detail" class="detail" hidden></aside>
+</main>
+
+<script id="data" type="application/json">{{DATA}}</script>
+<script>{{JS}}</script>
+</body>
+</html>

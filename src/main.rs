@@ -47,7 +47,7 @@ struct PreviewArgs {
     #[arg(long, default_value_t = 8090)]
     port: u16,
     /// Extra horizontal guide lines, e.g. --guide 500 --guide 700.
-    #[arg(long = "guide", value_name = "Y")]
+    #[arg(long = "guide", value_name = "Y", allow_negative_numbers = true)]
     guides: Vec<f64>,
     /// Preload file.
     #[arg(long, value_name = "NAME", default_value = "plain")]
@@ -56,6 +56,10 @@ struct PreviewArgs {
     #[arg(long, value_name = "NAME", default_value = "scaled",
           value_parser = ["scaled", "double", "decimal"])]
     numbersystem: String,
+    /// Move every glyph by DX,DY font units after conversion
+    /// (e.g. 0,-200 when the sources draw the baseline at y = 200).
+    #[arg(long, value_name = "DX,DY", value_parser = parse_shift, allow_hyphen_values = true, default_value = "0,0")]
+    shift: (f64, f64),
     /// Extra directory to search for input files (repeatable).
     #[arg(short = 'I', value_name = "DIR")]
     include: Vec<PathBuf>,
@@ -88,6 +92,10 @@ struct BuildArgs {
     #[arg(long, value_name = "NAME", default_value = "scaled",
           value_parser = ["scaled", "double", "decimal"])]
     numbersystem: String,
+    /// Move every glyph by DX,DY font units after conversion
+    /// (e.g. 0,-200 when the sources draw the baseline at y = 200).
+    #[arg(long, value_name = "DX,DY", value_parser = parse_shift, allow_hyphen_values = true, default_value = "0,0")]
+    shift: (f64, f64),
     /// Extra directory to search for input files (repeatable).
     #[arg(short = 'I', value_name = "DIR")]
     include: Vec<PathBuf>,
@@ -212,7 +220,7 @@ fn build(args: BuildArgs) -> Result<ExitCode, String> {
         family: args.family,
         style: args.style,
         upm: args.upm,
-        run: fontbuild::RunOptions { mem: args.mem, numbersystem: args.numbersystem, include: args.include, sets },
+        run: fontbuild::RunOptions { mem: args.mem, numbersystem: args.numbersystem, include: args.include, sets, shift: args.shift },
     })
 }
 
@@ -224,8 +232,15 @@ fn preview(args: PreviewArgs) -> Result<ExitCode, String> {
         watch: args.watch,
         port: args.port,
         guides: args.guides,
-        run: fontbuild::RunOptions { mem: args.mem, numbersystem: args.numbersystem, include: args.include, sets },
+        settings: args.set.clone(),
+        run: fontbuild::RunOptions { mem: args.mem, numbersystem: args.numbersystem, include: args.include, sets, shift: args.shift },
     })
+}
+
+fn parse_shift(s: &str) -> Result<(f64, f64), String> {
+    let (x, y) = s.split_once(',').ok_or("expected DX,DY")?;
+    let num = |v: &str| v.trim().parse::<f64>().map_err(|e| format!("{v:?}: {e}"));
+    Ok((num(x)?, num(y)?))
 }
 
 /// mpost "Discover the mem name": `&NAME rest` selects preload NAME.
