@@ -19,8 +19,10 @@ impl Finder {
         if !mode.starts_with('r') {
             return Some(path.to_path_buf());
         }
-        let has_dir = path.is_absolute() || name.contains('/') || name.contains('\\');
-        if has_dir {
+        // Like kpathsea: only absolute and explicitly relative names are not
+        // searched; `config/Bold.mp` is looked up in every directory.
+        let explicit = path.is_absolute() || ["./", "../", ".\\", "..\\"].iter().any(|p| name.starts_with(p));
+        if explicit {
             return path.is_file().then(|| path.to_path_buf());
         }
         if path.is_file() {

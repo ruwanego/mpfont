@@ -9,6 +9,9 @@
  */
 #include <stdint.h>
 #include <stdio.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 
@@ -161,8 +164,27 @@ void mpf_free(void *p) {
   free(p);
 }
 
+/* File names from the finder are UTF-8. Windows' fopen reads them in the
+   ANSI code page, so they go through _wfopen there. */
+static FILE *open_utf8(const char *name, const char *mode) {
+#ifdef _WIN32
+  int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, name, -1, NULL, 0);
+  wchar_t wmode[8];
+  if (n > 0 && MultiByteToWideChar(CP_UTF8, 0, mode, -1, wmode, 8) > 0) {
+    wchar_t *wname = malloc((size_t)n * sizeof *wname);
+    if (wname != NULL) {
+      MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, n);
+      FILE *f = _wfopen(wname, wmode);
+      free(wname);
+      return f;
+    }
+  }
+#endif
+  return fopen(name, mode); /* not UTF-8: as given */
+}
+
 FILE *mpf_fopen(const char *name, const char *mode) {
-  FILE *f = fopen(name, mode);
+  FILE *f = open_utf8(name, mode);
   mpf_arena *a = current;
   if (f != NULL && a != NULL) {
     if (a->nfiles == a->capfiles) {
