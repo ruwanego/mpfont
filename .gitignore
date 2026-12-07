@@ -1,0 +1,15 @@
+# build output
+/build/
+
+# local working state
+/NOW.md
+
+# MetaPost run artefacts
+*.log
+*.mpx
+*.mpo
+*.mpt
+
+# test outputs
+*.ufo/
+*.designspace.out

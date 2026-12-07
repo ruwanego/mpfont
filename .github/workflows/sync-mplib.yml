@@ -1,0 +1,98 @@
+name: Sync mplib from TeX Live SVN
+
+# Checks TeX Live's mplibdir for new upstream revisions and opens a pull
+# request with the updated vendor/mplib tree. A PR (not a direct push) so
+# upstream changes to the .w sources get reviewed and built before merge.
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "SVN revision to sync (default: HEAD)"
+        required: false
+        default: "HEAD"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-mplib
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install subversion
+        run: sudo apt-get update -q && sudo apt-get install -y -q subversion
+
+      - name: Export upstream mplibdir
+        id: sync
+        run: |
+          rev="$(bash scripts/sync-mplib.sh "${{ github.event.inputs.revision || 'HEAD' }}" | tail -n1)"
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+          if [ -z "$(git status --porcelain -- vendor/mplib)" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "vendor/mplib already at r$rev"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Collect upstream log
+        if: steps.sync.outputs.changed == 'true'
+        run: |
+          old="$(sed -n 's/^revision: //p' <(git show HEAD:vendor/mplib/UPSTREAM 2>/dev/null) || true)"
+          url="$(sed -n 's/^url: //p' vendor/mplib/UPSTREAM)"
+          {
+            echo "Automated sync of \`vendor/mplib\` from TeX Live SVN."
+            echo
+            echo "- URL: \`$url\`"
+            echo "- From: r${old:-none}"
+            echo "- To: r${{ steps.sync.outputs.rev }}"
+            echo
+            echo "## Upstream log"
+            echo
+            echo '```'
+            if [ -n "$old" ]; then
+              svn log -r "$((old + 1)):${{ steps.sync.outputs.rev }}" "$url" || true
+            else
+              svn log -l 10 "$url" || true
+            fi
+            echo '```'
+            echo
+            echo "## Diffstat"
+            echo
+            echo '```'
+            git add -A vendor/mplib
+            git diff --cached --stat -- vendor/mplib
+            echo '```'
+          } > "$RUNNER_TEMP/pr-body.md"
+
+      - name: Open pull request
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          rev="${{ steps.sync.outputs.rev }}"
+          branch="sync/mplib-r$rev"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "Branch $branch already exists; PR is open or was handled."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git add -A vendor/mplib
+          git commit -q -m "vendor: sync mplib to TeX Live r$rev"
+          git push -q origin "$branch"
+          gh pr create --base main --head "$branch" \
+            --title "vendor: sync mplib to TeX Live r$rev" \
+            --body-file "$RUNNER_TEMP/pr-body.md" \
+            --label upstream-sync || \
+          gh pr create --base main --head "$branch" \
+            --title "vendor: sync mplib to TeX Live r$rev" \
+            --body-file "$RUNNER_TEMP/pr-body.md"
