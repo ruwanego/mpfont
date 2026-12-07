@@ -1,6 +1,6 @@
 exit=0
   fontinfo.plist c5be45083f7e4bab
-  glyphs/a.glif 34cc01cac11b2a3d
+  glyphs/a.glif c06dbc6f6c4a0f13
   glyphs/b.alt.glif 3a6957ed9b5a0b6d
   glyphs/contents.plist 93a73ac0fec58c44
   glyphs/o.glif ca49f1876f202bfb
