@@ -1,4 +1,5 @@
-//! `mpfont build`: MetaPost glyph files → one UFO.
+//! `mpfont build`: MetaPost glyph files → one UFO. `collect` is shared with
+//! `mpfont preview`, so the preview shows exactly what goes into the UFO.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -9,72 +10,118 @@ use crate::finder::Finder;
 use crate::mp::{self, Config, Io, Mp};
 use crate::{resources, ufo};
 
-pub struct BuildOptions {
-    pub inputs: Vec<PathBuf>,
-    pub output: PathBuf,
-    pub family: String,
-    pub style: String,
-    pub upm: u32,
+/// How each glyph file is run.
+#[derive(Clone)]
+pub struct RunOptions {
     pub mem: String,
     pub numbersystem: String,
     pub include: Vec<PathBuf>,
     pub sets: Vec<(String, String, bool)>,
 }
 
-pub fn build(opts: BuildOptions) -> Result<ExitCode, String> {
-    let files = collect_inputs(&opts.inputs)?;
+pub struct BuildOptions {
+    pub inputs: Vec<PathBuf>,
+    pub output: PathBuf,
+    pub family: String,
+    pub style: String,
+    pub upm: u32,
+    pub run: RunOptions,
+}
+
+/// One glyph as it goes into the UFO.
+pub struct GlyphOut {
+    pub name: String,
+    pub codepoints: Vec<char>,
+    pub file: PathBuf,
+    pub data: ufo::GlyphData,
+}
+
+/// A message about one input file.
+pub struct Problem {
+    pub file: PathBuf,
+    pub message: String,
+}
+
+pub struct Collected {
+    pub files: usize,
+    pub glyphs: Vec<GlyphOut>,
+    /// MetaPost errors (with transcript), unnamed figures, duplicate names
+    pub errors: Vec<Problem>,
+    pub warnings: Vec<Problem>,
+}
+
+/// Runs every glyph file and converts its figures. Fails only when the
+/// inputs cannot be used at all; per-file problems are collected.
+pub fn collect(inputs: &[PathBuf], run: &RunOptions) -> Result<Collected, String> {
+    let files = collect_inputs(inputs)?;
     if files.is_empty() {
         return Err("no .mp files in the inputs".into());
     }
-    check_output(&opts.output, &files)?;
     let embedded =
         resources::materialize().map_err(|e| format!("cannot write embedded MetaPost files: {e}"))?;
+    let mut out = Collected { files: files.len(), glyphs: Vec::new(), errors: Vec::new(), warnings: Vec::new() };
+    let mut origin: HashMap<String, PathBuf> = HashMap::new();
+    for file in &files {
+        let problem = |message: String| Problem { file: file.clone(), message };
+        let (figures, transcript) = run_file(file, run, &embedded)?;
+        if let Some(t) = transcript {
+            out.errors.push(problem(format!("MetaPost errors:
+{t}")));
+        }
+        if figures.is_empty() {
+            out.warnings.push(problem("no figure shipped out (beginfig ... endfig)".into()));
+        }
+        let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let single = figures.len() == 1;
+        for fig in &figures {
+            let Some(name) = glyph_name(fig, &stem, single) else {
+                out.errors.push(problem(format!("figure {}: no glyph name (add special \"glyph:NAME\")", fig.charcode)));
+                continue;
+            };
+            if let Some(first) = origin.get(&name) {
+                out.errors.push(problem(format!("glyph {name:?} already defined in {}; skipped", first.display())));
+                continue;
+            }
+            origin.insert(name.clone(), file.clone());
+            let data = ufo::glyph_data(fig);
+            for w in &data.warnings {
+                out.warnings.push(problem(format!("{name}: {w}")));
+            }
+            let codepoints = codepoints(fig, &name);
+            out.glyphs.push(GlyphOut { name, codepoints, file: file.clone(), data });
+        }
+    }
+    Ok(out)
+}
+
+pub fn build(opts: BuildOptions) -> Result<ExitCode, String> {
+    let files = collect_inputs(&opts.inputs)?;
+    check_output(&opts.output, &files)?;
+    let collected = collect(&opts.inputs, &opts.run)?;
+    for w in &collected.warnings {
+        eprintln!("{}: {}", w.file.display(), w.message);
+    }
+    for e in &collected.errors {
+        eprintln!("{}: {}", e.file.display(), e.message);
+    }
 
     let mut font = norad::Font::new();
     font.font_info.family_name = Some(opts.family.clone());
     font.font_info.style_name = Some(opts.style.clone());
     font.font_info.units_per_em = Some(opts.upm.into());
-
-    let mut origin: HashMap<String, PathBuf> = HashMap::new();
-    let mut failed_files = 0;
-    let mut glyph_count = 0;
-    for file in &files {
-        let (figures, ok) = run_file(file, &opts, &embedded)?;
-        if !ok {
-            failed_files += 1;
-        }
-        let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        if figures.is_empty() {
-            eprintln!("{}: no figure shipped out (beginfig ... endfig)", file.display());
-        }
-        let single = figures.len() == 1;
-        for fig in &figures {
-            let Some(name) = glyph_name(fig, &stem, single) else {
-                eprintln!("{}: figure {}: no glyph name (add special \"glyph:NAME\")", file.display(), fig.charcode);
-                failed_files += 1;
-                continue;
-            };
-            if let Some(first) = origin.insert(name.clone(), file.clone()) {
-                return Err(format!("glyph {name:?} defined twice: {} and {}", first.display(), file.display()));
-            }
-            let data = ufo::glyph_data(fig);
-            for w in &data.warnings {
-                eprintln!("{}: {name}: {w}", file.display());
-            }
-            let mut glyph = norad::Glyph::new(&name);
-            glyph.width = data.width;
-            glyph.contours = data.contours;
-            glyph.anchors = data.anchors;
-            glyph.codepoints = norad::Codepoints::new(codepoints(fig, &name));
-            font.default_layer_mut().insert_glyph(glyph);
-            glyph_count += 1;
-        }
+    let count = collected.glyphs.len();
+    for g in collected.glyphs {
+        let mut glyph = norad::Glyph::new(&g.name);
+        glyph.width = g.data.width;
+        glyph.contours = g.data.contours;
+        glyph.anchors = g.data.anchors;
+        glyph.codepoints = norad::Codepoints::new(g.codepoints);
+        font.default_layer_mut().insert_glyph(glyph);
     }
-
     font.save(&opts.output).map_err(|e| format!("{}: {e}", opts.output.display()))?;
-    println!("{glyph_count} glyphs from {} files → {}", files.len(), opts.output.display());
-    if failed_files > 0 {
-        eprintln!("{failed_files} file(s) had errors");
+    println!("{count} glyphs from {} files → {}", collected.files, opts.output.display());
+    if !collected.errors.is_empty() {
+        eprintln!("{} error(s)", collected.errors.len());
         return Ok(ExitCode::from(1));
     }
     Ok(ExitCode::SUCCESS)
@@ -120,9 +167,9 @@ fn check_output(out: &Path, files: &[PathBuf]) -> Result<(), String> {
 }
 
 /// Runs one glyph file in its own MetaPost instance (like one mpost run per
-/// file in Nupuram's Makefile). Returns the figures and whether it ran
-/// without errors; the MetaPost transcript is printed when it did not.
-fn run_file(file: &Path, opts: &BuildOptions, embedded: &Path) -> Result<(Vec<Figure>, bool), String> {
+/// file in Nupuram's Makefile). Returns the figures, and the MetaPost
+/// transcript if there were errors.
+fn run_file(file: &Path, opts: &RunOptions, embedded: &Path) -> Result<(Vec<Figure>, Option<String>), String> {
     let path = file.to_string_lossy().replace('\\', "/");
     if path.contains(';') || path.contains('%') || path.contains('"') {
         return Err(format!("{}: MetaPost cannot input a path containing ; % or \"", file.display()));
@@ -155,11 +202,8 @@ fn run_file(file: &Path, opts: &BuildOptions, embedded: &Path) -> Result<(Vec<Fi
     let transcript = mp.term_out();
     let figures = mp.take_figures();
     mp.finish();
-    let ok = history <= mp::WARNING_ISSUED;
-    if !ok {
-        eprintln!("{}: MetaPost errors:\n{}", file.display(), transcript.trim_end());
-    }
-    Ok((figures, ok))
+    let errors = (history > mp::WARNING_ISSUED).then(|| transcript.trim_end().to_string());
+    Ok((figures, errors))
 }
 
 /// `special "glyph:NAME"`; else the file name if the file has one figure;

@@ -58,6 +58,8 @@ pub struct GlyphData {
     pub width: f64,
     pub contours: Vec<norad::Contour>,
     pub anchors: Vec<norad::Anchor>,
+    /// `draw` paths: not exported, shown by `mpfont preview`.
+    pub strokes: Vec<Path>,
     pub warnings: Vec<String>,
 }
 
@@ -65,7 +67,8 @@ pub fn glyph_data(fig: &Figure) -> GlyphData {
     let mut contours = Vec::new();
     let mut anchors = Vec::new();
     let mut warnings = Vec::new();
-    let (mut strokes, mut clips) = (0, 0);
+    let mut strokes = Vec::new();
+    let mut clips = 0;
     for obj in &fig.objects {
         match obj {
             Object::Fill { path, pen, .. } => {
@@ -78,7 +81,7 @@ pub fn glyph_data(fig: &Figure) -> GlyphData {
                 }
                 contours.push(contour(path));
             }
-            Object::Stroke { .. } => strokes += 1,
+            Object::Stroke { path, .. } => strokes.push(path.clone()),
             Object::Text { text, transform, .. } => match norad::Name::new(text) {
                 Ok(name) => anchors.push(norad::Anchor::new(transform[0], transform[1], Some(name), None, None)),
                 Err(_) => warnings.push(format!("label {text:?} is not a valid anchor name")),
@@ -90,9 +93,8 @@ pub fn glyph_data(fig: &Figure) -> GlyphData {
     if clips > 0 {
         warnings.push(format!("{clips} clip(s) ignored: outlines are written unclipped"));
     }
-    let _ = strokes; // strokes are previews (draw s; fill s;), left out silently
     let width = if fig.metrics[0] != 0.0 { fig.metrics[0] } else { fig.bbox[2] };
-    GlyphData { width, contours, anchors, warnings }
+    GlyphData { width, contours, anchors, strokes, warnings }
 }
 
 /// Unicode code points for a glyph name (Nupuram's rule plus uniXXXX/uXXXXX):

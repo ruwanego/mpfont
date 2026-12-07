@@ -7,14 +7,15 @@ OTF/TTF or variable fonts from the UFOs with
 [fontmake](https://github.com/googlefonts/fontmake).
 
 Status: **in development**. Working: `mpfont run` (like `mpost`) and
-`mpfont build` (one UFO). Not yet: masters/designspace, features
-pass-through, preview.
+`mpfont build` (one UFO), `mpfont preview` (with `--watch`). Not yet:
+masters/designspace, features pass-through.
 
 ## Usage
 
 ```sh
 mpfont run glyph.mp                        # like mpost: EPS/SVG, log, TFM
 mpfont build glyphs/ -o MyFont.ufo --family "My Font"
+mpfont preview glyphs/ --watch             # live page on http://127.0.0.1:8090/
 fontmake -u MyFont.ufo -o otf              # then compile with fontmake
 ```
 
@@ -39,6 +40,19 @@ exit status 1. The UFO is still written, as mpost writes its output.
 An existing output directory is replaced only if it is a UFO and holds none
 of the inputs.
 
+### `mpfont preview`
+
+Runs the glyph files exactly as `build` does and draws each glyph as it would
+go into the UFO: outline, curve and line points, handles, anchors, advance
+width and baseline. It also shows the `draw` strokes (dashed; they are not
+exported), warnings, and MetaPost errors with their transcript.
+
+- `mpfont preview glyphs/ -o preview.html` writes the page once.
+- `--watch` rebuilds when a glyph file (or a `.mp` file in an `-I` directory)
+  changes, is added or removed, and serves the page on `127.0.0.1` (`--port`,
+  default 8090). The open page reloads itself and keeps its scroll position.
+- `--guide 500 --guide 700` adds horizontal guide lines (x-height, cap height).
+
 ## Planned features (v1)
 
 - One static `mpfont.exe` for Windows (cross-compiled with mingw-w64), plus a
@@ -50,7 +64,7 @@ of the inputs.
 - Multiple masters plus a `.designspace` file, with a compatibility check
   (same contours, points and anchors in every master).
 - Pass-through for `features.fea`, `kerning.plist` and `groups.plist`.
-- SVG preview mode with `--watch`.
+- Preview page with `--watch` (done).
 
 This approach follows Santhosh Thottingal, *Parametric type design in the era of
 variable and color fonts* (2025, arXiv:2502.07386), and the

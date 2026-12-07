@@ -5,6 +5,7 @@ mod figure;
 mod finder;
 mod fontbuild;
 mod mp;
+mod preview;
 mod resources;
 mod ufo;
 
@@ -29,6 +30,41 @@ enum Command {
     Run(RunArgs),
     /// Build a UFO font from MetaPost glyph files (one glyph per beginfig).
     Build(BuildArgs),
+    /// Draw the glyphs as `build` would write them, in an HTML page.
+    Preview(PreviewArgs),
+}
+
+#[derive(Args)]
+struct PreviewArgs {
+    /// HTML file to write (default preview.html; with --watch only if given).
+    #[arg(short = 'o', long, value_name = "FILE.html")]
+    output: Option<PathBuf>,
+    /// Rebuild when the glyph files change and serve the page on
+    /// 127.0.0.1, which reloads itself.
+    #[arg(long)]
+    watch: bool,
+    /// Port for --watch.
+    #[arg(long, default_value_t = 8090)]
+    port: u16,
+    /// Extra horizontal guide lines, e.g. --guide 500 --guide 700.
+    #[arg(long = "guide", value_name = "Y")]
+    guides: Vec<f64>,
+    /// Preload file.
+    #[arg(long, value_name = "NAME", default_value = "plain")]
+    mem: String,
+    /// Number system.
+    #[arg(long, value_name = "NAME", default_value = "scaled",
+          value_parser = ["scaled", "double", "decimal"])]
+    numbersystem: String,
+    /// Extra directory to search for input files (repeatable).
+    #[arg(short = 'I', value_name = "DIR")]
+    include: Vec<PathBuf>,
+    /// Set an internal: NAME=NUMBER or NAME="STRING" (repeatable).
+    #[arg(short = 's', value_name = "NAME=VALUE")]
+    set: Vec<String>,
+    /// Glyph files (.mp) and/or directories of them.
+    #[arg(required = true, value_name = "FILE|DIR")]
+    inputs: Vec<PathBuf>,
 }
 
 #[derive(Args)]
@@ -112,6 +148,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Run(args) => run(args),
         Command::Build(args) => build(args),
+        Command::Preview(args) => preview(args),
     };
     match result {
         Ok(code) => code,
@@ -175,10 +212,19 @@ fn build(args: BuildArgs) -> Result<ExitCode, String> {
         family: args.family,
         style: args.style,
         upm: args.upm,
-        mem: args.mem,
-        numbersystem: args.numbersystem,
-        include: args.include,
-        sets,
+        run: fontbuild::RunOptions { mem: args.mem, numbersystem: args.numbersystem, include: args.include, sets },
+    })
+}
+
+fn preview(args: PreviewArgs) -> Result<ExitCode, String> {
+    let sets = args.set.iter().map(|s| mp::parse_set(s)).collect::<Result<_, _>>()?;
+    preview::preview(preview::PreviewOptions {
+        inputs: args.inputs,
+        output: args.output,
+        watch: args.watch,
+        port: args.port,
+        guides: args.guides,
+        run: fontbuild::RunOptions { mem: args.mem, numbersystem: args.numbersystem, include: args.include, sets },
     })
 }
 
