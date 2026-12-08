@@ -7,6 +7,7 @@
 | `mp/mpost.mp` | TeX Live `Master/texmf-dist/metapost/base/mpost.mp` (default preload: `input plain`) | Public domain (file header) |
 | `vendor/cweb/` | [CWEB](https://github.com/ascherer/cweb) 4.12.2 by Silvio Levy and Donald E. Knuth (revision in `vendor/cweb/UPSTREAM`); build tool only, not linked into mpfont | CWEB license (file headers): verbatim copies allowed; modified versions must be renamed. build.rs builds a patched copy named `mpf-ctangle` |
 | `mp/plain.mp` | TeX Live `Master/texmf-dist/metapost/base/plain.mp` | Public domain (file header) |
+| `mp/mfplain.mp` | TeX Live `Master/texmf-dist/metapost/base/mfplain.mp` (same copy as `test/ref/base`) | Public domain (file header) |
 | `mp/plain_ex.mp` | MetaType1 `plain_ex.mp` v0.47, as distributed in [Nupuram](https://gitlab.com/smc/fonts/Nupuram) `sources/` | MIT, see `mp/plain_ex.LICENSE.md` |
 | `mp/cmr10.tfm` | TeX Live `Master/texmf-dist/fonts/tfm/public/cm/cmr10.tfm` (Computer Modern, D. E. Knuth) | Knuth license: free use, no modified files under the same name |
 

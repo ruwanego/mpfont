@@ -37,6 +37,16 @@ pub enum Object {
     Special(String),
 }
 
+impl Figure {
+    /// Text after `prefix` of the first `special` starting with it.
+    pub fn special_value(&self, prefix: &str) -> Option<String> {
+        self.objects.iter().find_map(|o| match o {
+            Object::Special(s) => s.strip_prefix(prefix).map(|v| v.trim().to_string()),
+            _ => None,
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Figure {
     pub charcode: i32,

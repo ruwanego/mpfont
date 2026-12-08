@@ -138,7 +138,10 @@ pub fn glyph_data(fig: &Figure) -> GlyphData {
     if clips > 0 {
         warnings.push(format!("{clips} clip(s) ignored: outlines are written unclipped"));
     }
-    let (width, dx) = if fig.metrics[0] != 0.0 {
+    let advance = fig.special_value("advance:").and_then(|v| v.parse::<f64>().ok());
+    let (width, dx) = if let Some(a) = advance {
+        (a, 0.0)
+    } else if fig.metrics[0] != 0.0 {
         (fig.metrics[0], 0.0)
     } else {
         (fig.bbox[2] - fig.bbox[0], -fig.bbox[0])

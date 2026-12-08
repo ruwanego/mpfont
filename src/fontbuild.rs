@@ -195,6 +195,13 @@ fn run_file(file: &Path, opts: &RunOptions, embedded: &Path) -> Result<(Vec<Figu
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let mut include = vec![file.parent().map(Path::to_path_buf).unwrap_or_default()];
     include.extend(opts.include.iter().cloned());
+    let finder = Finder { include, embedded: Some(embedded.to_path_buf()) };
+    // mplib falls back to plain with only a terminal note; here that would
+    // quietly build every glyph with the wrong macros.
+    let mem_file = if opts.mem.ends_with(".mp") { opts.mem.clone() } else { format!("{}.mp", opts.mem) };
+    if finder.find(&mem_file, "r").is_none() {
+        return Err(format!("preload file {mem_file} not found (--mem {})", opts.mem));
+    }
     let mut mp = Mp::new(Config {
         io: Io::Library,
         math: opts.numbersystem.clone(),
@@ -208,7 +215,7 @@ fn run_file(file: &Path, opts: &RunOptions, embedded: &Path) -> Result<(Vec<Figu
         error_line: None,
         half_error_line: None,
         max_print_line: None,
-        finder: Finder { include, embedded: Some(embedded.to_path_buf()) },
+        finder,
     })?;
     if mp.status() > mp::WARNING_ISSUED {
         return Err(format!("MetaPost preload {:?} failed:\n{}", opts.mem, mp.term_out()));
@@ -217,6 +224,12 @@ fn run_file(file: &Path, opts: &RunOptions, embedded: &Path) -> Result<(Vec<Figu
     // from job_name; -s values go in after that, so `-s jobname=...` holds
     // (Nupuram selects its master with it), as with mpost.
     mp.execute("%");
+    if opts.mem.trim_end_matches(".mp") == "mfplain" {
+        // mfplain's charwd is in points (sharp units); the outlines are in
+        // pixels scaled by bp_per_pixel. endchar sets chardx (the width in
+        // pixels) just before shipit: pass it on as the advance.
+        mp.execute(MFPLAIN_ADVANCE);
+    }
     let mut transcript = mp.term_out();
     for (name, value, is_string) in &opts.sets {
         mp.set_internal(name, value, *is_string)?;
@@ -254,11 +267,12 @@ fn codepoints(fig: &Figure, name: &str) -> Vec<char> {
 }
 
 fn special_value(fig: &Figure, prefix: &str) -> Option<String> {
-    fig.objects.iter().find_map(|o| match o {
-        Object::Special(s) => s.strip_prefix(prefix).map(|v| v.trim().to_string()),
-        _ => None,
-    })
+    fig.special_value(prefix)
 }
+
+/// Run after mfplain is loaded: every shipped character gets
+/// `special "advance:W"` with its width in output units.
+const MFPLAIN_ADVANCE: &str = "let mpfont_shipit_ = shipit; def shipit = if proofing>=0: special \"advance:\" & decimal (chardx*bp_per_pixel); fi mpfont_shipit_ enddef;";
 
 #[cfg(test)]
 mod tests {

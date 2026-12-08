@@ -12,6 +12,7 @@ include = ["/src", "/shim", "/vendor", "/mp", "/build.rs", "/LICENSE", "/THIRD_P
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+kurbo = "0.13.1"
 norad = "0.19"
 
 [build-dependencies]

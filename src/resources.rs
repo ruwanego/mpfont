@@ -10,6 +10,7 @@ use std::path::PathBuf;
 pub const FILES: &[(&str, &[u8])] = &[
     ("mpost.mp", include_bytes!("../mp/mpost.mp")),
     ("plain.mp", include_bytes!("../mp/plain.mp")),
+    ("mfplain.mp", include_bytes!("../mp/mfplain.mp")),
     ("plain_ex.mp", include_bytes!("../mp/plain_ex.mp")),
     ("cmr10.tfm", include_bytes!("../mp/cmr10.tfm")),
 ];
